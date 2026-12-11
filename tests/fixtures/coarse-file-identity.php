@@ -20,3 +20,18 @@ function lstat( string $path ): array|false {
 		'ctime' => 0,
 	) + $stat;
 }
+
+/**
+ * Match the host's zero-inode and zero-timestamp metadata on open handles too.
+ *
+ * @param resource $stream Open file handle.
+ * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|false
+ */
+function fstat( $stream ): array|false {
+	$stat = \fstat( $stream );
+	return false === $stat ? false : array(
+		'ino'   => 0,
+		'mtime' => 0,
+		'ctime' => 0,
+	) + $stat;
+}

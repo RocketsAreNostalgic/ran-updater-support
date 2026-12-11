@@ -132,26 +132,33 @@ persistent annotation rejection and future declarations inside the three allowan
 This change adds no source exemptions and changes no executable PHP or dependencies.
 
 
-## Error-reporting inventory (#54)
+## Error-reporting inventory (#54, #92)
 
-The pure archive and path helpers discard computed reasons at the points
-listed below. Each row records where the reason is known and what leaves the
-site. The reasons contain fixed identifiers only.
+The pure archive, path, header, file-stat and temporary-archive helpers record
+where failure causes are known and what leaves each site. Reason identifiers
+are fixed lowercase snake_case constants written in this package and never
+carry untrusted paths, archive text, digests or OS error text.
 
 | ID | File and site | Known at site | Leaves site | Class | Reason id | Redaction rationale | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `ArchiveSafety::normalize_path` | Which of ten rules failed | `null` (unchanged); `path_failure()` returns the reason | B | `PATH_FAILURES` | Fixed identifiers; the name is never returned | Reported |
+| 1 | `ArchiveSafety::normalize_path` | Which of ten rules failed | `null` (unchanged); `path_failure()` returns the reason and `inspect_path()` returns normalized entry or reason in one pass | B | `PATH_FAILURES` | Fixed identifiers; the name is never returned | Reported |
 | 2 | `RepositoryRelativePath::normalize` | Which of thirteen rules failed | Fixed-message `InvalidRepositoryPathException` with `reason()` | B | `InvalidRepositoryPathException::REASONS` | Fixed message and identifiers; the path is never returned | Reported |
 | 3 | `ArchiveSafety::entry_type_failure` | Five causes behind two codes | Two legacy codes (unchanged); `entry_type_reason()` returns the cause | B | `ENTRY_TYPE_REASONS` | Fixed identifiers | Reported |
-| 4 | `ArchiveSafety::collision_failure` | The offending path | Code only (`path_duplicate` or `file_parent_collision`) | B | none added | A path is untrusted publisher text and cannot be proven free of sensitive-looking text; the code already names the cause | Deferred: callers that need the path hold the entries and must escape and bound it |
+| 4 | `ArchiveSafety::collision_failure` | The offending path | Code only (`COLLISION_FAILURES`: `path_duplicate` or `file_parent_collision`) | B | `COLLISION_FAILURES` | A path is untrusted publisher text and cannot be proven free of sensitive-looking text; the code already names the cause | Deferred: callers that need the path hold the entries and must escape and bound it |
 | 5 | `ArchiveSafety::normalize_path` control-character check | Subsumed by the next check | None | none | none | Redundant, not a defect | Kept so `path_control_character` stays distinct |
+| 6 | `ArchiveSafety::entry_count_failure` | Negative count vs empty (`0`) vs over-limit (`> MAX_ENTRIES`) | `InvalidArgumentException` for `< 0`; `'archive_empty'` or `'archive_entry_limit'` (`ENTRY_COUNT_FAILURES`) | B | `ENTRY_COUNT_FAILURES` | Fixed identifiers; entry counts and archive paths never enter the code | Reported |
+| 7 | `ArchiveSafety::entry_size_failure` & `entry_policy_failure` | Invalid caller bounds vs untrusted ZIP entry metadata/limits | `InvalidArgumentException` for invalid caller bounds (`max_compression_ratio < 1`, `min_ratio_bytes < 0`, `remaining_expanded_bytes < 0`); closed codes for archive metadata/limits | B | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | Fixed identifiers; archive metadata values are never echoed | Reported |
+| 8 | `TemporaryArchive::with_archive` | Allocation, identity/handle change, empty, size exceeded/mismatch, read failure, digest mismatch, or cleanup failure | `TemporaryArchiveException` (extends `RuntimeException`) with fixed per-reason message and closed `reason()`; primary callback exceptions propagate unmasked if cleanup also leaves a file | B | `TemporaryArchiveException::REASONS` | Fixed messages and identifiers; local paths, digests and archive bytes never enter the exception | Reported |
+| 9 | `PackageDirectory::normalize` | Non-string vs control-character whitespace vs `RepositoryRelativePath::normalize()` reason | Fixed-message `InvalidArgumentException` chaining `InvalidRepositoryPathException` as `$previous` when path validation fails | B | `InvalidRepositoryPathException::REASONS` (via `$previous`) | Fixed outer and inner messages; the rejected path never enters either exception | Reported |
+| 10 | `WordPressHeaders::read` & `WordPressHeaders::parse` | Unavailable/non-regular/unreadable file vs PCRE engine failure | `read()` returns `null` when the file is unavailable, non-regular or unreadable; `parse()` throws fixed-message `RuntimeException` when `preg_match_all()` returns `false` | B | none (fixed `null` / `RuntimeException`) | Paths, header bytes and PCRE error text are never returned; callers own containment and diagnostic mapping | Reported |
+| 11 | `RegularFileStat::read` | Empty, NUL-byte, stream-wrapper URI, missing, symlink or non-regular entry | `null` | B | none (`null` observation) | Low-level native stat probe; callers own custody and failure mapping without exposing filesystem paths or OS warnings | Deferred by design (stat primitive) |
 
 Existing codes must not gain values: the branch updater compares
 `entry_type_failure()` and `collision_failure()` results by equality with the
 known codes and would treat any new non-null value as a pass. New reasons belong
-in sibling methods. `tests/contract.php` pins the legacy rules as frozen
-reference implementations and compares them with the current methods over a
-generated corpus.
+in sibling methods (`inspect_path()`, `path_failure()`, `entry_type_reason()`).
+`tests/contract.php` pins the legacy rules as frozen reference implementations
+and compares them with the current methods over a generated corpus.
 
 ## Failure-text screener and its corpus (#57)
 

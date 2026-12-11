@@ -12,7 +12,9 @@ use ZipArchive;
 final class ArchivePolicyTest extends TestCase {
 
 	public function test_count_and_dynamic_budget_boundaries(): void {
-		self::assertSame( 'archive_entry_limit', ArchiveSafety::entry_count_failure( 0 ) );
+		self::assertSame( array( 'archive_empty', 'archive_entry_limit' ), ArchiveSafety::ENTRY_COUNT_FAILURES );
+		self::assertSame( array( 'path_duplicate', 'file_parent_collision' ), ArchiveSafety::COLLISION_FAILURES );
+		self::assertSame( 'archive_empty', ArchiveSafety::entry_count_failure( 0 ) );
 		self::assertNull( ArchiveSafety::entry_count_failure( 1 ) );
 		self::assertNull( ArchiveSafety::entry_count_failure( 10000 ) );
 		self::assertSame( 'archive_entry_limit', ArchiveSafety::entry_count_failure( 10001 ) );
@@ -23,9 +25,62 @@ final class ArchivePolicyTest extends TestCase {
 		ArchiveSafety::maximum_expanded_bytes( intdiv( PHP_INT_MAX, 4 ) + 1 );
 	}
 
+	public function test_negative_entry_count_is_rejected(): void {
+		$this->expectException( InvalidArgumentException::class );
+		ArchiveSafety::entry_count_failure( -1 );
+	}
+
 	public function test_invalid_budget_is_rejected(): void {
 		$this->expectException( InvalidArgumentException::class );
 		ArchiveSafety::maximum_expanded_bytes( 0 );
+	}
+
+	public function test_invalid_entry_size_caller_bounds_throw(): void {
+		foreach ( array( array( 0, 131072 ), array( -5, 131072 ), array( 100, -1 ) ) as [ $ratio, $floor ] ) {
+			try {
+				ArchiveSafety::entry_size_failure( 10, 10, false, $ratio, $floor );
+				self::fail( 'Invalid caller ratio bounds were accepted.' );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
+	}
+
+	public function test_inspect_path_returns_entry_or_reason_in_one_pass(): void {
+		self::assertSame(
+			array(
+				'entry'   => array(
+					'path'      => 'plugin/main.php',
+					'directory' => false,
+				),
+				'failure' => null,
+			),
+			ArchiveSafety::inspect_path( 'plugin/main.php' )
+		);
+		self::assertSame(
+			array(
+				'entry'   => array(
+					'path'      => 'plugin/画像',
+					'directory' => true,
+				),
+				'failure' => null,
+			),
+			ArchiveSafety::inspect_path( 'plugin/画像/', allow_utf8: true )
+		);
+		self::assertSame(
+			array(
+				'entry'   => null,
+				'failure' => 'path_unsafe_character',
+			),
+			ArchiveSafety::inspect_path( 'plugin/画像/' )
+		);
+		self::assertSame(
+			array(
+				'entry'   => null,
+				'failure' => 'path_dot_segment',
+			),
+			ArchiveSafety::inspect_path( 'plugin/../main.php' )
+		);
 	}
 
 	public function test_unicode_paths_require_explicit_opt_in(): void {
@@ -104,7 +159,9 @@ final class ArchivePolicyTest extends TestCase {
 		);
 		self::assertSame( ArchiveSafety::ENTRY_POLICY_FAILURES, $reasons );
 		self::assertSame( 'entry_policy_metadata_invalid', ArchiveSafety::entry_policy_failure( array( 'encryption_method' => '0' ) + $stat, false, 131072 ) );
-		self::assertSame( 'entry_policy_metadata_invalid', ArchiveSafety::entry_policy_failure( $stat, false, -1 ) );
+
+		$this->expectException( InvalidArgumentException::class );
+		ArchiveSafety::entry_policy_failure( $stat, false, -1 );
 	}
 
 	public function test_reads_native_zip_metadata_with_a_localized_path(): void {

@@ -75,8 +75,21 @@ final class RegularFileStatTest extends TestCase {
 			E_WARNING
 		);
 		try {
-			foreach ( array( '12fixture://sample', '+fixture://sample', '-fixture://sample', '.fixture://sample', 'data:,sample' ) as $path ) {
-				self::assertNull( RegularFileStat::read( $path ) );
+			foreach (
+				array(
+					'12fixture://sample',
+					'+fixture://sample',
+					'-fixture://sample',
+					'.fixture://sample',
+					'data:,sample',
+					'DATA:,sample',
+					'Data:,sample',
+					'dAtA:text/plain;base64,YQ==',
+					'FILE:///etc/hosts',
+					'PHAR://sample',
+				) as $path
+			) {
+				self::assertNull( RegularFileStat::read( $path ), $path );
 			}
 		} finally {
 			restore_error_handler();

@@ -129,8 +129,8 @@ final class FailureText {
 	 * A validating sink that must reject over-long text instead of truncating it
 	 * compares: `FailureText::strict( $text, $max ) === $text`.
 	 *
-	 * @param string $text       Untrusted failure text.
-	 * @param int    $max_length Longest result to return, in bytes (1 to MAX_INPUT_LENGTH).
+	 * @param ?string $text      Untrusted failure text.
+	 * @param int     $max_length Longest result to return, in bytes (1 to MAX_INPUT_LENGTH).
 	 */
 	public static function strict( ?string $text, int $max_length ): ?string {
 		return self::screen( $text, $max_length, true );
@@ -144,8 +144,8 @@ final class FailureText {
 	 * The prose credential-word rules are omitted, so curated instructions
 	 * about tokens or passwords can pass.
 	 *
-	 * @param string $text       Curated failure text.
-	 * @param int    $max_length Longest result to return, in bytes (1 to MAX_INPUT_LENGTH).
+	 * @param ?string $text      Curated failure text.
+	 * @param int     $max_length Longest result to return, in bytes (1 to MAX_INPUT_LENGTH).
 	 */
 	public static function display( ?string $text, int $max_length ): ?string {
 		return self::screen( $text, $max_length, false );
@@ -159,7 +159,7 @@ final class FailureText {
 	 * `ran_booster_storage_transaction_unavailable`, `gh.credential.valid` or `token_expired` pass, while `ghp_abc`, `npm_x`, `sha256_x`, a 16 or more
 	 * digit hex word and a 25 or more character word do not. Never truncated.
 	 *
-	 * @param string $text Candidate identifier.
+	 * @param ?string $text Candidate identifier.
 	 */
 	public static function identifier( ?string $text ): ?string {
 		if ( null === $text || strlen( $text ) > self::MAX_IDENTIFIER_LENGTH ) {
@@ -179,7 +179,7 @@ final class FailureText {
 	 * drops because they have the shape of a digest. Nothing else is allowed: no
 	 * other length, case, surrounding text or whitespace.
 	 *
-	 * @param string $text Candidate commit id.
+	 * @param ?string $text Candidate commit id.
 	 */
 	public static function commit_id( ?string $text ): ?string {
 		return null !== $text && 1 === preg_match( '#\A(?:[0-9a-f]{40}|[0-9a-f]{64})\z#', $text ) ? $text : null;

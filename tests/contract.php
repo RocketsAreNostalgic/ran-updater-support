@@ -7,10 +7,12 @@ declare(strict_types=1);
 require_once dirname( __DIR__ ) . '/src/ArchiveSafety.php';
 require_once dirname( __DIR__ ) . '/src/InvalidRepositoryPathException.php';
 require_once dirname( __DIR__ ) . '/src/RepositoryRelativePath.php';
+require_once dirname( __DIR__ ) . '/src/TemporaryArchiveException.php';
 
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\InvalidRepositoryPathException;
 use RAN\UpdaterSupport\V1\RepositoryRelativePath;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 
 $fixture = require __DIR__ . '/fixtures/archive-safety.php';
 foreach ( $fixture['paths'] as $name => $case ) {
@@ -57,6 +59,18 @@ foreach ( ArchiveSafety::ENTRY_SIZE_FAILURES as $size_failure ) {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
 		throw new RuntimeException( "size failure vocabulary case untested: {$size_failure}" );
 	}
+}
+foreach ( array( array( 0, 131072 ), array( 100, -1 ) ) as [$invalid_ratio, $invalid_floor] ) {
+	try {
+		ArchiveSafety::entry_size_failure( 10, 10, false, $invalid_ratio, $invalid_floor );
+	} catch ( InvalidArgumentException ) {
+		continue;
+	}
+
+	throw new RuntimeException( 'invalid entry_size_failure caller bounds were accepted' );
+}
+if ( 'archive_empty' !== ArchiveSafety::entry_count_failure( 0 ) || 'archive_entry_limit' !== ArchiveSafety::entry_count_failure( ArchiveSafety::MAX_ENTRIES + 1 ) ) {
+	throw new RuntimeException( 'entry_count_failure must distinguish empty and over-limit archives' );
 }
 
 $repository_paths = require __DIR__ . '/fixtures/repository-relative-path.php';
@@ -238,11 +252,13 @@ for ( $round = 0; $round < 40000; ++$round ) {
 
 $seen_reasons = array();
 foreach ( $archive_names as $name ) {
-	$legacy      = $legacy_normalize_path( $name );
-	$default     = ArchiveSafety::normalize_path( $name );
-	$current     = ArchiveSafety::normalize_path( $name, allow_utf8: true );
-	$reason      = ArchiveSafety::path_failure( $name );
-	$utf8_reason = ArchiveSafety::path_failure( $name, allow_utf8: true );
+	$legacy       = $legacy_normalize_path( $name );
+	$default      = ArchiveSafety::normalize_path( $name );
+	$current      = ArchiveSafety::normalize_path( $name, allow_utf8: true );
+	$reason       = ArchiveSafety::path_failure( $name );
+	$utf8_reason  = ArchiveSafety::path_failure( $name, allow_utf8: true );
+	$inspected    = ArchiveSafety::inspect_path( $name );
+	$utf8_inspect = ArchiveSafety::inspect_path( $name, allow_utf8: true );
 	if ( $legacy !== $default ) {
 		$fail( 'default normalize_path differs from the legacy rule for a corpus name' );
 	}
@@ -251,6 +267,12 @@ foreach ( $archive_names as $name ) {
 	}
 	if ( ( null === $reason ) !== ( null !== $default ) || ( null === $utf8_reason ) !== ( null !== $current ) ) {
 		$fail( 'path_failure disagrees with normalize_path for a corpus name and mode' );
+	}
+	if (
+		$inspected['entry'] !== $default || $inspected['failure'] !== $reason
+		|| $utf8_inspect['entry'] !== $current || $utf8_inspect['failure'] !== $utf8_reason
+	) {
+		$fail( 'inspect_path disagrees with normalize_path or path_failure for a corpus name and mode' );
 	}
 	// Earlier whole-name reasons, including ASCII controls in malformed UTF-8, keep their precedence in both modes.
 	$legacy_reason = $legacy_path_failure_prefix( $name );
@@ -555,7 +577,18 @@ foreach ( $sensitive_inputs as $input ) {
 		$fail( 'archive path reason is outside the closed vocabulary' );
 	}
 }
-foreach ( array_merge( ArchiveSafety::PATH_FAILURES, ArchiveSafety::ENTRY_TYPE_REASONS, InvalidRepositoryPathException::REASONS ) as $identifier ) {
+foreach (
+	array_merge(
+		ArchiveSafety::PATH_FAILURES,
+		ArchiveSafety::ENTRY_TYPE_REASONS,
+		ArchiveSafety::ENTRY_COUNT_FAILURES,
+		ArchiveSafety::ENTRY_SIZE_FAILURES,
+		ArchiveSafety::ENTRY_POLICY_FAILURES,
+		ArchiveSafety::COLLISION_FAILURES,
+		InvalidRepositoryPathException::REASONS,
+		TemporaryArchiveException::REASONS
+	) as $identifier
+) {
 	if ( 1 !== preg_match( '/\A[a-z]+(?:_[a-z]+)+\z/', $identifier ) ) {
 		$fail( 'reason identifier is not a fixed lowercase snake_case word list' );
 	}

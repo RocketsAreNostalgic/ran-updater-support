@@ -7,8 +7,8 @@ require_once dirname( __DIR__ ) . '/src/TargetWorkingCopy.php';
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 
 ( static function (): void {
-	if ( TargetWorkingCopy::is_working_copy( '' ) ) {
-		throw new RuntimeException( 'An empty working-copy target must be refused.' );
+	if ( TargetWorkingCopy::is_working_copy( '' ) || TargetWorkingCopy::is_working_copy( "\0" ) ) {
+		throw new RuntimeException( 'An empty or NUL-byte working-copy target must be refused.' );
 	}
 	$ran_root = sys_get_temp_dir() . '/ran-working-copy-' . bin2hex( random_bytes( 8 ) );
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
@@ -26,6 +26,34 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 		mkdir( $ran_root . '/.git' );
 		if ( TargetWorkingCopy::is_working_copy( $ran_target ) ) {
 			throw new RuntimeException( 'Parent marker or composer manifest detected.' );
+		}
+		// Guard NUL bytes and stream-wrapper URIs even when a real .git marker exists at the underlying path.
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Fail if any wrapper path reaches native stat functions.
+		set_error_handler(
+			static function ( int $severity, string $message ): never {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Isolated CLI contract failure only.
+				throw new RuntimeException( 'Unexpected warning for guarded working-copy path: ' . $message );
+			},
+			E_WARNING
+		);
+		try {
+			foreach (
+				array(
+					$ran_root . "\0",
+					'file://' . $ran_root,
+					'FILE://' . $ran_root,
+					'phar://' . $ran_root,
+					'data:,sample',
+					'DATA:,sample',
+					'12fixture://sample',
+				) as $ran_unsafe_target
+			) {
+				if ( TargetWorkingCopy::is_working_copy( $ran_unsafe_target ) ) {
+					throw new RuntimeException( 'NUL-byte or stream-wrapper working-copy target was not refused.' );
+				}
+			}
+		} finally {
+			restore_error_handler();
 		}
 		foreach ( array( '.git', '.svn', '.hg', '.bzr' ) as $ran_marker ) {
 			$ran_marker_path = $ran_target . '/' . $ran_marker;

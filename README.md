@@ -16,9 +16,9 @@ actual destination and filesystem capabilities.
 ```php
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 
-$entry = ArchiveSafety::normalize_path('example/assets/icon.svg');
-if ($entry === null) {
-    throw new InvalidArgumentException('Unsafe archive path.');
+$inspected = ArchiveSafety::inspect_path('example/assets/icon.svg');
+if ($inspected['failure'] !== null) {
+    throw new InvalidArgumentException('Unsafe archive path: ' . $inspected['failure']);
 }
 
 $failure = ArchiveSafety::entry_type_reason(
@@ -29,22 +29,25 @@ $failure = ArchiveSafety::entry_type_reason(
 
 $collision = ArchiveSafety::collision_failure([
     ['path' => 'example', 'directory' => true],
-    $entry,
+    $inspected['entry'],
 ]);
 ```
 
 Only pass successfully normalized entry facts to `collision_failure()`. It returns
-`path_duplicate`, `file_parent_collision`, or `null`. Collision checks fold
-ASCII case and compare other bytes exactly. `path_failure()` and `normalize_path()`
-both default to ASCII for compatibility. An extractor that checks additional
-case and normalization equivalences on its destination filesystem can pass
-`allow_utf8: true` to either method. Normalization retains the spelling of
-validated UTF-8 paths.
+one of `ArchiveSafety::COLLISION_FAILURES` (`path_duplicate`, `file_parent_collision`), or `null`.
+Collision checks fold ASCII case and compare other bytes exactly. `inspect_path()`,
+`path_failure()` and `normalize_path()` all default to ASCII for compatibility. An
+extractor that checks additional case and normalization equivalences on its
+destination filesystem can pass `allow_utf8: true` to any of those methods.
+Normalization retains the spelling of validated UTF-8 paths.
 
 ### Shared ZIP policy
 
 Start with `ArchiveSafety::entry_count_failure($zip->numFiles)` to admit 1 to
-10,000 entries. Set the remaining expanded budget with
+10,000 entries. It returns `'archive_empty'` for `0`, `'archive_entry_limit'`
+above 10,000 (exported as `ArchiveSafety::ENTRY_COUNT_FAILURES`), `null` within
+bounds, and throws `InvalidArgumentException` for negative counts. Set the
+remaining expanded budget with
 `ArchiveSafety::maximum_expanded_bytes($maximum_artifact_bytes)`. It returns
 four times the artifact limit and throws `InvalidArgumentException` for
 nonpositive or overflowing limits.
@@ -54,9 +57,12 @@ normalized path and the remaining budget to
 `ArchiveSafety::entry_policy_failure($stat, $directory, $remaining)`. This
 requires integer size and encryption metadata, accepts `ZipArchive::EM_NONE`,
 rejects directory payloads and enforces a 100:1 ratio from 128 KiB upward.
-After admission, subtract the declared size from the remaining budget. Continue
-checking entry names, external attributes with `entry_type_reason()`,
-collisions and the actual decompressed stream at extraction.
+Invalid caller bounds (`$remaining < 0`, `$max_compression_ratio < 1`,
+`$min_ratio_bytes < 0`) throw `InvalidArgumentException` rather than returning
+an archive-rejection code. After admission, subtract the declared size from the
+remaining budget. Continue checking entry names with `inspect_path()` (or
+`path_failure()`), external attributes with `entry_type_reason()`, collisions
+and the actual decompressed stream at extraction.
 
 ZIP origin identifies the archive writer's attribute encoding, not the operating
 system currently running PHP. DOS and NTFS upper bits are not interpreted as Unix
@@ -67,15 +73,23 @@ and [Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fil
 
 ## Failure reasons
 
-`ArchiveSafety::path_failure()`, `ArchiveSafety::entry_type_reason()` and
-`InvalidRepositoryPathException::reason()` say which rule rejected an input. They
-return fixed reason codes. Existing callers can continue using
-`entry_type_failure()` with its two legacy codes.
+`ArchiveSafety::inspect_path()`, `ArchiveSafety::path_failure()`,
+`ArchiveSafety::entry_type_reason()`, `ArchiveSafety::entry_count_failure()`,
+`InvalidRepositoryPathException::reason()` and
+`TemporaryArchiveException::reason()` say which rule rejected an input or failed
+a lifecycle step. They return fixed reason codes. Existing callers can continue
+using `normalize_path()` and `entry_type_failure()` with their legacy shapes,
+and migrate to `inspect_path()` (single-pass normalization plus `PATH_FAILURES`)
+and `entry_type_reason()` (five-cause `ENTRY_TYPE_REASONS`) to preserve exact
+diagnostics without scanning paths twice.
 
 Guarantees, stated precisely:
 
 - Every reason is one value of a closed public list (`ArchiveSafety::PATH_FAILURES`,
-  `ArchiveSafety::ENTRY_TYPE_REASONS`, `InvalidRepositoryPathException::REASONS`).
+  `ArchiveSafety::ENTRY_TYPE_REASONS`, `ArchiveSafety::ENTRY_COUNT_FAILURES`,
+  `ArchiveSafety::ENTRY_SIZE_FAILURES`, `ArchiveSafety::ENTRY_POLICY_FAILURES`,
+  `ArchiveSafety::COLLISION_FAILURES`, `InvalidRepositoryPathException::REASONS`,
+  `TemporaryArchiveException::REASONS`).
   Each is a fixed lowercase snake_case identifier written in this package. A
   reason never contains the input, a path, a URL, a credential, a digest or any
   other text from the archive or repository.
@@ -149,8 +163,10 @@ longer than 191 bytes. They do **not** perform folder-name admission. Validate
 the resulting destination with `is_valid_name()` at the consumer's existing
 admission boundary. Invalid legacy inputs throw `InvalidArgumentException` with
 the fixed message `The package subdirectory must be a normalized relative path.`;
-the rejected value never enters the exception. Repository path failures are
-mapped to that message, as in the two former consumer copies.
+the rejected value never enters the exception. When repository path validation
+rejects a string, the underlying `InvalidRepositoryPathException` (with its
+closed `reason()`) is chained as `$previous` so callers can inspect the exact
+cause without losing the fixed outward message.
 
 ```php
 use RAN\UpdaterSupport\V1\PackageDirectory;
@@ -260,8 +276,9 @@ over a name corpus with case variants.
   order. Missing fields have no entry, while an empty field yields `['']`.
   The parser handles an initial UTF-8 BOM, CR and CRLF, and WordPress-style
   comment prefixes and terminators, including a compact `<?php/**` opening.
-  Callers decide which fields are required, how to handle duplicates, and what
-  values to admit.
+  A PCRE engine failure throws `RuntimeException` rather than returning partial
+  or empty headers. Callers decide which fields are required, how to handle
+  duplicates, and what values to admit.
 - **`WordPressHeaders::read($path, $labels)`** verifies that the pathname
   identifies a local regular file and reads up to 8 KiB from one local
   read-only handle. An unavailable, non-regular, or unreadable file returns
@@ -272,14 +289,22 @@ over a name corpus with case variants.
   scopes a local archive to one synchronous operation. The allocator supplies a
   fresh empty file in a trusted directory, such as a path from `wp_tempnam()`
   in a WordPress adapter. The acquisition callback writes in place and enforces
-  the byte limit during transfer. The helper checks the result size, computes
-  SHA-256 in one bounded pass, and verifies any supplied expected digest and
-  size. The consume callback receives the absolute path, digest and size for inspection
-  and handoff. Cleanup runs on success or failure and reports an error if the
-  owned path cannot be cleared. Where the host reports no inode number, a file
+  the byte limit during transfer. The helper checks identity and size, opens the
+  handle non-blocking (`rbn`), verifies `fstat()` regular-file mode and identity
+  before computing SHA-256 in one bounded pass, and verifies any supplied
+  expected digest and size. Lifecycle failures throw `TemporaryArchiveException`
+  (a `RuntimeException` subclass with closed `reason()` values in
+  `TemporaryArchiveException::REASONS`: `allocation_failed`,
+  `archive_identity_changed`, `archive_empty`, `archive_size_exceeded`,
+  `archive_size_mismatch`, `read_failed`, `digest_mismatch`, `cleanup_failed`).
+  The consume callback receives the absolute path, digest and size for inspection
+  and handoff. Cleanup always attempts to remove the owned file; a cleanup
+  failure throws `TemporaryArchiveException('cleanup_failed')` only when
+  acquisition, verification and consumption succeeded, so primary callback
+  exceptions are never masked. Where the host reports no inode number, a file
   at the path is removed only if its metadata and SHA-256 still match the
-  verified archive, or the untouched empty allocation; any other file is kept
-  and reported. Keep archive use inside the callback.
+  verified archive, or the untouched empty allocation; any other file is kept.
+  Keep archive use inside the callback.
 - **`RuntimeVersion::php($value)`** and **`RuntimeVersion::wordpress($value)`**
   return a three-part runtime version with a normalized prerelease if present,
   or `null` for an unrecognized input. For example, `8.2.0-ubuntu1` becomes
@@ -295,14 +320,20 @@ over a name corpus with case variants.
 - **`PluginFileIdentifier::is_valid($value)`** checks relative identifiers such
   as `main.php` and `package/src/main.PHP`. Each slash-separated component
   starts with an ASCII letter or digit and can also contain dots, underscores
-  and hyphens. Filename case is preserved. Callers enforce any package depth,
-  containment and filename equality requirements.
+  and hyphens, within `MAX_PATH_BYTES` (4,096) and `MAX_COMPONENT_BYTES` (255),
+  rejecting trailing dots and Windows reserved device names (`con`, `prn`,
+  `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without dot extensions).
+  Filename case is preserved. Callers enforce any package depth, containment
+  and filename equality requirements.
 - **`RegularFileStat::read($path)`** reads a fresh native `lstat()` snapshot of
   a local regular-file entry. The snapshot contains `dev`, `ino`, raw `mode`,
   `nlink`, `uid`, `gid`, `size`, `mtime` and `ctime`. A missing entry,
-  directory, final-component symlink or stream-wrapper URI yields `null`.
-  Callers govern ancestor containment, permissions, link counts, digest checks,
-  repeat observations and cleanup.
+  directory, final-component symlink, NUL byte or stream-wrapper URI (including
+  case-insensitive `data:`) yields `null`. Callers govern ancestor containment,
+  permissions, link counts, digest checks, repeat observations and cleanup.
+- **`TargetWorkingCopy::is_working_copy($folder)`** checks for `.git`, `.svn`,
+  `.hg` or `.bzr` markers directly inside a local target folder and returns
+  `false` before statting empty paths, NUL-byte paths or stream-wrapper URIs.
 
 ## Git references and webhook authority matching
 

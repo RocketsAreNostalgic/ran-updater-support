@@ -287,8 +287,6 @@ return array(
 		'directory with payload'         => array( 1, 1, true, 100, 131072, 'entry_directory_payload' ),
 		'negative uncompressed size'     => array( -1, 10, false, 100, 131072, 'entry_size_invalid' ),
 		'negative compressed size'       => array( 10, -1, false, 100, 131072, 'entry_size_invalid' ),
-		'zero ratio limit'               => array( 10, 10, false, 0, 131072, 'entry_size_invalid' ),
-		'negative floor'                 => array( 10, 10, false, 100, -1, 'entry_size_invalid' ),
 		'small compressible asset ok'    => array( 32768, 64, false, 100, 131072, null ),
 		'just below floor ok'            => array( 131071, 1, false, 100, 131072, null ),
 		'at floor exact ratio boundary'  => array( 131100, 1311, false, 100, 131072, null ),
