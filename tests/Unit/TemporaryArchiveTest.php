@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace RAN\UpdaterSupport\V1\Tests;
 
 use Closure;
+use ErrorException;
 use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -26,6 +27,7 @@ final class TemporaryArchiveTest extends TestCase {
 	public static int $fail_open_on_call = 0;
 	public static bool $fail_fstat       = false;
 	public static bool $zero_inode       = false;
+	public static bool $warn_on_unlink   = false;
 	/** @var array<string, int> */
 	public static array $fstat_override = array();
 	public static ?int $short_hash_read = null;
@@ -169,13 +171,18 @@ final class TemporaryArchiveTest extends TestCase {
 			self::remove( $path );
 		}
 
-		$path = self::allocate();
+		$path        = self::allocate();
+		$replacement = self::allocate();
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Keep the original inode live so Linux ext4/tmpfs cannot reuse it on rename().
+		$held = fopen( $path, 'rb' );
+		self::assertIsResource( $held );
 		try {
+			self::write( $replacement, 'swapped data' );
 			TemporaryArchive::with_archive(
 				static fn (): string => $path,
-				static function ( string $destination ): void {
-					self::remove( $destination );
-					self::write( $destination, 'swapped data' );
+				static function ( string $destination ) use ( $replacement ): void {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace the allocated path with a distinct live inode.
+					self::assertTrue( rename( $replacement, $destination ) );
 				},
 				static fn (): string => 'handed off',
 				20
@@ -186,6 +193,9 @@ final class TemporaryArchiveTest extends TestCase {
 			// The swapped file does not belong to the original allocation and must not be unlinked.
 			self::assertStringEqualsFile( $path, 'swapped data' );
 		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the held inode fixture handle.
+			fclose( $held );
+			self::remove( $replacement );
 			self::remove( $path );
 		}
 	}
@@ -428,6 +438,65 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertStringEqualsFile( $path, 'archive data' );
 		} finally {
 			self::remove( $path );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_cleanup_warning_to_exception_preserves_primary_error_and_wraps_otherwise(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
+		self::$warn_on_unlink = true;
+
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Model hosts/frameworks that convert even @-suppressed warnings into ErrorException.
+		set_error_handler(
+			static function ( int $severity, string $message, string $file, int $line ): never {
+				// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Reproduces PHP ErrorException from a simulated filesystem warning.
+				throw new ErrorException( $message, 0, $severity, $file, $line );
+			}
+		);
+
+		$primary_path = self::allocate();
+		$cleanup_path = self::allocate();
+		try {
+			$expected = new RuntimeException( 'Primary callback failure.' );
+			try {
+				TemporaryArchive::with_archive(
+					static fn (): string => $primary_path,
+					static function ( string $destination ): void {
+						self::write( $destination, 'archive data' );
+					},
+					static function ( string $archive, string $digest, int $size ) use ( $expected ): void {
+						if ( 12 === $size ) {
+							throw $expected;
+						}
+					},
+					20
+				);
+				self::fail( 'Expected primary callback exception.' );
+			} catch ( RuntimeException $caught ) {
+				self::assertSame( $expected, $caught );
+			}
+
+			try {
+				TemporaryArchive::with_archive(
+					static fn (): string => $cleanup_path,
+					static function ( string $destination ): void {
+						self::write( $destination, 'archive data' );
+					},
+					static fn (): string => 'used',
+					20
+				);
+				self::fail( 'Expected wrapped cleanup_failed exception.' );
+			} catch ( TemporaryArchiveException $caught ) {
+				self::assertSame( 'cleanup_failed', $caught->reason() );
+				self::assertStringNotContainsString( $cleanup_path, $caught->getMessage() );
+				self::assertInstanceOf( ErrorException::class, $caught->getPrevious() );
+			}
+		} finally {
+			restore_error_handler();
+			self::$warn_on_unlink = false;
+			self::remove( $primary_path );
+			self::remove( $cleanup_path );
 		}
 	}
 

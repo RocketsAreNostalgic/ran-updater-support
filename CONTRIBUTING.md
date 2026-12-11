@@ -157,8 +157,11 @@ Existing codes must not gain values: the branch updater compares
 `entry_type_failure()` and `collision_failure()` results by equality with the
 known codes and would treat any new non-null value as a pass. New reasons belong
 in sibling methods (`inspect_path()`, `path_failure()`, `entry_type_reason()`).
-`tests/contract.php` pins the legacy rules as frozen reference implementations
-and compares them with the current methods over a generated corpus.
+Downstream consumers forwarding `ArchiveSafety::entry_count_failure()` (such as
+release updaters) must add `'archive_empty'` to their rejection vocabulary when
+adopting the split entry-count codes. `tests/contract.php` pins the legacy rules
+as frozen reference implementations and compares them with the current methods
+over a generated corpus.
 
 ## Failure-text screener and its corpus (#57)
 

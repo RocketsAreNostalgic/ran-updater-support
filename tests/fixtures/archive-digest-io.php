@@ -81,3 +81,16 @@ function hash_update_stream( HashContext $context, $stream, int $length = -1 ): 
 	}
 	return \hash_update_stream( $context, $stream, $length );
 }
+
+/**
+ * Optionally emit a native warning during unlink() in isolated TemporaryArchive tests.
+ */
+function unlink( string $path ): bool {
+	if ( TemporaryArchiveTest::$warn_on_unlink ) {
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_trigger_error, WordPress.Security.EscapeOutput.OutputNotEscaped -- Simulate a native unlink() warning carrying a filesystem path for cleanup-boundary tests.
+		trigger_error( 'unlink(' . $path . '): Permission denied', E_USER_WARNING );
+		return false;
+	}
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delegate to native unlink() in this isolated test probe.
+	return \unlink( $path );
+}

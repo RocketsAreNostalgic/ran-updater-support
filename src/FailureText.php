@@ -400,7 +400,7 @@ final class FailureText {
 	 * @throws \RuntimeException When the engine fails.
 	 */
 	private static function first( string $pattern, string $subject ): ?string {
-		$matched = preg_match( $pattern, $subject, $found );
+		$matched = \preg_match( $pattern, $subject, $found );
 		if ( false === $matched ) {
 			throw new \RuntimeException( 'The regular-expression engine failed.' );
 		}

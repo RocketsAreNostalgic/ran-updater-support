@@ -16,12 +16,15 @@ final class TemporaryArchive {
 	 * The trusted allocator creates a fresh empty file in a host-controlled
 	 * directory. The callbacks receive a resolved absolute path. The writer
 	 * fills that file in place, enforces the supplied limit while writing, and
-	 * closes it before returning. The consumer may inspect or consume the file
-	 * during the callback. It must not retain the path for later use. A supplied
-	 * size or digest is compared before handoff. Cleanup always attempts to
-	 * remove the owned file; a cleanup failure throws only when acquisition,
+	 * closes it before returning; `(dev, ino)` custody assumes the trusted
+	 * writer honors this in-place write contract rather than unlinking and
+	 * recreating the path. The consumer may inspect or consume the file during
+	 * the callback. It must not retain the path for later use. A supplied size
+	 * or digest is compared before handoff. Cleanup always attempts to remove
+	 * the owned file; a cleanup failure throws only when acquisition,
 	 * verification and consumption succeeded, so primary callback exceptions are
-	 * never masked. Where the host reports no inode number, cleanup removes the
+	 * never masked even if a custom error handler converts cleanup warnings to
+	 * exceptions. Where the host reports no inode number, cleanup removes the
 	 * path only if it still matches the last verified metadata and digest (or
 	 * the untouched empty allocation). Otherwise it is left in place.
 	 *
@@ -91,7 +94,17 @@ final class TemporaryArchive {
 			$cause = $failure;
 			throw $failure;
 		} finally {
-			self::remove( $path, $owned, $owned_sha256, $cause );
+			try {
+				self::remove( $path, $owned, $owned_sha256, $cause );
+			} catch ( Throwable $cleanup_failure ) {
+				if ( null === $cause ) {
+					if ( $cleanup_failure instanceof TemporaryArchiveException ) {
+						throw $cleanup_failure;
+					}
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed message per closed reason carries no filesystem path; previous preserves the underlying cleanup failure.
+					throw new TemporaryArchiveException( 'cleanup_failed', $cleanup_failure );
+				}
+			}
 		}
 	}
 

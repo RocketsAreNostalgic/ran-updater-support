@@ -46,8 +46,10 @@ Normalization retains the spelling of validated UTF-8 paths.
 Start with `ArchiveSafety::entry_count_failure($zip->numFiles)` to admit 1 to
 10,000 entries. It returns `'archive_empty'` for `0`, `'archive_entry_limit'`
 above 10,000 (exported as `ArchiveSafety::ENTRY_COUNT_FAILURES`), `null` within
-bounds, and throws `InvalidArgumentException` for negative counts. Set the
-remaining expanded budget with
+bounds, and throws `InvalidArgumentException` for negative counts. Downstream
+consumers forwarding `entry_count_failure()` (such as release updaters) must add
+`'archive_empty'` to their rejection vocabulary when adopting this release. Set
+the remaining expanded budget with
 `ArchiveSafety::maximum_expanded_bytes($maximum_artifact_bytes)`. It returns
 four times the artifact limit and throws `InvalidArgumentException` for
 nonpositive or overflowing limits.
@@ -289,22 +291,25 @@ over a name corpus with case variants.
   scopes a local archive to one synchronous operation. The allocator supplies a
   fresh empty file in a trusted directory, such as a path from `wp_tempnam()`
   in a WordPress adapter. The acquisition callback writes in place and enforces
-  the byte limit during transfer. The helper checks identity and size, opens the
-  handle non-blocking (`rbn`), verifies `fstat()` regular-file mode and identity
-  before computing SHA-256 in one bounded pass, and verifies any supplied
-  expected digest and size. Lifecycle failures throw `TemporaryArchiveException`
-  (a `RuntimeException` subclass with closed `reason()` values in
-  `TemporaryArchiveException::REASONS`: `allocation_failed`,
-  `archive_identity_changed`, `archive_empty`, `archive_size_exceeded`,
-  `archive_size_mismatch`, `read_failed`, `digest_mismatch`, `cleanup_failed`).
-  The consume callback receives the absolute path, digest and size for inspection
-  and handoff. Cleanup always attempts to remove the owned file; a cleanup
-  failure throws `TemporaryArchiveException('cleanup_failed')` only when
-  acquisition, verification and consumption succeeded, so primary callback
-  exceptions are never masked. Where the host reports no inode number, a file
-  at the path is removed only if its metadata and SHA-256 still match the
-  verified archive, or the untouched empty allocation; any other file is kept.
-  Keep archive use inside the callback.
+  the byte limit during transfer; `(dev, ino)` custody assumes the trusted
+  writer honors this in-place contract rather than unlinking and recreating the
+  path. The helper checks identity and size, opens the handle with `'rbn'`
+  (`O_NONBLOCK` on PHP builds that support it), verifies `fstat()` regular-file
+  mode and identity before computing SHA-256 in one bounded pass, and verifies
+  any supplied expected digest and size. Lifecycle failures throw
+  `TemporaryArchiveException` (a `RuntimeException` subclass with closed
+  `reason()` values in `TemporaryArchiveException::REASONS`:
+  `allocation_failed`, `archive_identity_changed`, `archive_empty`,
+  `archive_size_exceeded`, `archive_size_mismatch`, `read_failed`,
+  `digest_mismatch`, `cleanup_failed`). The consume callback receives the
+  absolute path, digest and size for inspection and handoff. Cleanup always
+  attempts to remove the owned file; a cleanup failure throws
+  `TemporaryArchiveException('cleanup_failed')` only when acquisition,
+  verification and consumption succeeded, so primary callback exceptions are
+  never masked even under a custom warning-to-exception handler. Where the host
+  reports no inode number, a file at the path is removed only if its metadata
+  and SHA-256 still match the verified archive, or the untouched empty
+  allocation; any other file is kept. Keep archive use inside the callback.
 - **`RuntimeVersion::php($value)`** and **`RuntimeVersion::wordpress($value)`**
   return a three-part runtime version with a normalized prerelease if present,
   or `null` for an unrecognized input. For example, `8.2.0-ubuntu1` becomes
