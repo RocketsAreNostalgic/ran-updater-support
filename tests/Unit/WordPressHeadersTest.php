@@ -10,6 +10,7 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\RegularFileStat;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RuntimeException;
 
 final class WordPressHeadersTest extends TestCase {
 
@@ -191,6 +192,16 @@ final class WordPressHeadersTest extends TestCase {
 			chmod( $path, 0600 );
 			$this->remove_fixtures( $path );
 		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_parse_fails_closed_when_pcre_backtrack_limit_is_exhausted(): void {
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Starve PCRE in this isolated process to verify fail-closed behavior.
+		ini_set( 'pcre.backtrack_limit', '1' );
+		$this->expectException( RuntimeException::class );
+		$this->expectExceptionMessage( 'The WordPress header scan failed.' );
+		WordPressHeaders::parse( "/** Version: 1.0 */\n", array( 'Version' => 'Version' ) );
 	}
 
 	private function remove_fixtures( string ...$fixtures ): void {

@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
+use RAN\UpdaterSupport\V1\InvalidRepositoryPathException;
 use RAN\UpdaterSupport\V1\PackageDirectory;
 
 final class PackageDirectoryTest extends TestCase {
@@ -91,5 +92,37 @@ final class PackageDirectoryTest extends TestCase {
 		$this->expectException( InvalidArgumentException::class );
 		$this->expectExceptionMessage( 'The package type is invalid.' );
 		PackageDirectory::installed_slug( 'mu-plugin', 'example/main.php' );
+	}
+
+	public function test_normalize_chains_repository_path_exception_reason(): void {
+		$cases = array(
+			'traversal'               => array( 'packages/../secret', 'path_dot_segment' ),
+			'absolute path'           => array( '/packages/plugin', 'path_absolute' ),
+			'backslash'               => array( 'packages\\plugin', 'path_backslash' ),
+			'drive letter'            => array( 'C:/packages', 'path_drive_letter' ),
+			'encoded traversal'       => array( 'packages/%2e%2e', 'path_encoded_traversal' ),
+			'whitespace with control' => array( "\t ", 'path_control_character' ),
+			'nul control byte'        => array( "\0", 'path_control_character' ),
+			'oversized component'     => array( 'packages/' . str_repeat( 'a', 256 ), 'component_too_long' ),
+			'oversized path'          => array( str_repeat( 'a/', 2048 ) . 'a', 'path_too_long' ),
+		);
+		foreach ( $cases as $label => [ $input, $expected_reason ] ) {
+			try {
+				PackageDirectory::normalize( $input );
+				self::fail( 'Expected rejection for: ' . $label );
+			} catch ( InvalidArgumentException $error ) {
+				self::assertSame( 'The package subdirectory must be a normalized relative path.', $error->getMessage(), $label );
+				self::assertInstanceOf( InvalidRepositoryPathException::class, $error->getPrevious(), $label );
+				self::assertSame( $expected_reason, $error->getPrevious()->reason(), $label );
+			}
+		}
+
+		try {
+			PackageDirectory::normalize( 42 );
+			self::fail( 'Expected rejection for non-string input.' );
+		} catch ( InvalidArgumentException $error ) {
+			self::assertSame( 'The package subdirectory must be a normalized relative path.', $error->getMessage() );
+			self::assertNull( $error->getPrevious() );
+		}
 	}
 }

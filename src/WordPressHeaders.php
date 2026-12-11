@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace RAN\UpdaterSupport\V1;
 
+use RuntimeException;
+
 /** Extract header occurrences from WordPress plugin PHP and theme CSS bytes. */
 final class WordPressHeaders {
 
@@ -19,6 +21,7 @@ final class WordPressHeaders {
 	 *
 	 * @param string                $path   Resolved local header file.
 	 * @param array<string, string> $labels Result keys mapped to their on-disk labels.
+	 * @throws RuntimeException When the header regular expression engine fails.
 	 * @phpstan-impure
 	 * @return array<string, non-empty-list<string>>|null
 	 */
@@ -52,6 +55,7 @@ final class WordPressHeaders {
 	 *
 	 * @param string                $contents Source bytes.
 	 * @param array<string, string> $labels   Result keys mapped to their on-disk labels.
+	 * @throws RuntimeException When the header regular expression engine fails.
 	 * @return array<string, non-empty-list<string>>
 	 */
 	public static function parse( string $contents, array $labels ): array {
@@ -65,7 +69,10 @@ final class WordPressHeaders {
 		foreach ( $labels as $key => $label ) {
 			$pattern = '/^[ \t]*(?:<\?(?:php)?)?[ \t\/*#@]*'
 				. preg_quote( $label, '/' ) . ':(.*?)(?:\*\/|\?>|$)/mi';
-			preg_match_all( $pattern, $contents, $matches );
+			$matched = preg_match_all( $pattern, $contents, $matches );
+			if ( false === $matched ) {
+				throw new RuntimeException( 'The WordPress header scan failed.' );
+			}
 			$values = $matches[1] ?? array();
 			if ( array() !== $values ) {
 				$headers[ $key ] = array_map(
