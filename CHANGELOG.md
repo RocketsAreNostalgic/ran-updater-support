@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.13](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.12...v1.0.0-beta.13) (2026-12-11)
+
+
+### Bug Fixes
+
+* **archive:** type archive errors and harden path checks ([#94](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/94)) ([c3415b3](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/c3415b3041ebc1956bfdd7689b8a51188e7bb664))
+
 ## [1.0.0-beta.12](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.11...v1.0.0-beta.12) (2026-11-25)
 
 
