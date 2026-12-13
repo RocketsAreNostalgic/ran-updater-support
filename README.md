@@ -478,7 +478,7 @@ by `tests/failure-text-mutation.php`.
 | Credential header name (every mode) | a known credential header name directly followed by a colon, any case, spaces allowed before it: `Authorization`/`Authorisation`, `Proxy-Authorization`, `WWW-Authenticate`, `api-key`, `Cookie`, `Set-Cookie`, `X-WP-Nonce`, and any `x-` header whose name holds `key`, `token`, `secret`, `auth`, `password` or `signature` (`X-API-Key`, `X-Auth-Token`, `X-Access-Token`, `X-CSRF-Token`, `X-XSRF-Token`, `X-Foo-Secret`): `Authorization: Bearer abcdefgh`, `X-API-Key: abcdefgh`. `Note: check the settings.` and `Check the token permissions and organisation approval.` are not headers | `credential_header_name`, `credential_header_generic` |
 | Bearer or Basic token (every mode) | `Basic` or `Bearer` followed by token-like text (a digit, capital letter, `+`, `/` or `=` in it): `Bearer abc123`, `Basic dXNlcjpwYXNz`; `Basic information` is not one | `bearer_basic_token` |
 | WordPress Application Password (every mode) | six space-separated groups of four letters or digits, as WordPress displays one: `abcd efgh ijkl mnop qrst uvwx` (six consecutive four-letter words of ordinary prose match too) | `wordpress_app_password` |
-| Token prefixes at any length, anywhere in the text (`xAKIA...` and bare `AKIA` included) | `gh[pousr]_` and `ghp-`, `github_pat_`, `glpat-` and kin, `xox[abprs]-`, `xapp-`, `npm_`, `sk_live_`, `sk_test_`, `pk_live_`, `sk-`, `AKIA`, `ASIA`, `AROA`, `AIDA`, `ABIA`, `ACCA`, `AGPA`, `ANPA`, `ANVA`, `APKA`, `eyJ`, Bitbucket `ATBB`, `ATCTT3` and `ATATT3`, `AIza`, `ya29.`, `shpat_`, `dop_v1_` | `prefix_*` |
+| Token prefixes at any length, anywhere in the text (`xAKIA...` and bare `AKIA` included; `sk-` requires a non-alphanumeric boundary before it) | `gh[pousr]_` and `ghp-`, `github_pat_`, `glpat-` and kin, `xox[abprs]-`, `xapp-`, `npm_`, `sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`, `rk_live_`, `rk_test_`, `sk-`, `AKIA`, `ASIA`, `AROA`, `AIDA`, `ABIA`, `ACCA`, `AGPA`, `ANPA`, `ANVA`, `APKA`, `eyJ`, Bitbucket `ATBB`, `ATCTT3` and `ATATT3`, `AIza`, `ya29.`, `shpat_`, `dop_v1_` | `prefix_*` |
 | Digests | `sha1`, `sha256`, `sha-512`, `md5`, `blake2` prefixes; 32 or more hex digits once separators, spaces and punctuation are removed (this also drops UUIDs); 16 or more hex digits in one word | `digest_prefix`, `hex_run`, `hex_word` |
 | Long tokens | a 32 or more character word, punctuation removed, holding a digit or capital letter (base64, base64url, mixed tokens); any run of 25 or more letters and digits; space-separated chunks that each mix letters and digits (or lower then upper case): 20 or more characters across two or more chunks, or 24 or more in one | `long_mixed_run`, `long_word`, `dense_chunks` |
 
@@ -511,8 +511,8 @@ that is now dropped, so callers must not rely on it:
   `strict()` even alone, as are `OAuth` and `1password`; `passenger` and `tokenizer`
   still pass;
 - non-ASCII text in STRICT or IDENTIFIER, any run of 25 or more ASCII letters and digits, and any text holding
-  `AKIA`, `ASIA`, `eyJ`, `sk-` or `npm_` (`ASIAN`, long CamelCase names, `task-force`,
-  `disk-full`), because token prefixes drop at any position;
+  `AKIA`, `ASIA`, `eyJ` or `npm_` (`ASIAN`, long CamelCase names), because those
+  token prefixes drop at any position;
 - runs of space-separated CamelCase or letter-and-digit words that total 20 or more
   characters across two or more words (`WordPress WooCommerce JetPack`), and six
   consecutive four-letter words (`this that with from they have`);
