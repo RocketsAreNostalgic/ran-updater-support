@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.14](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.13...v1.0.0-beta.14) (2026-12-14)
+
+
+### Bug Fixes
+
+* **failure-text:** add word boundary to sk- token pattern ([#97](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/97)) ([774ea0d](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/774ea0dda4956c1c9d54c9fafdc4414a3af18e21))
+
 ## [1.0.0-beta.13](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.12...v1.0.0-beta.13) (2026-12-11)
 
 
