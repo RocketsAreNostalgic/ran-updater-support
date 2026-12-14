@@ -61,7 +61,7 @@ final class FailureText {
 		'prefix_gitlab'             => '#gl(?:pat|dt|rt|cbt|ptt|soat)-#i',
 		'prefix_slack'              => '#xox[abprs]-|xapp-#i',
 		'prefix_npm'                => '#npm_#i',
-		'prefix_payment'            => '#(?:sk|pk|rk)_(?:live|test)_|sk-#i',
+		'prefix_payment'            => '#(?:sk|pk|rk)_(?:live|test)_|(?<![a-z0-9])sk-#i',
 		'prefix_aws'                => '#AKIA|ASIA|AROA|AIDA|ABIA|ACCA|AGPA|ANPA|ANVA|APKA#',
 		'prefix_jwt'                => '#eyJ#',
 		'prefix_bitbucket'          => '#AT(?:BB|CTT3|ATT3)#',
