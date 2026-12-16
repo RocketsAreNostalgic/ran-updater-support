@@ -61,8 +61,9 @@ run the same examples in their own tests.
    use `strict_only`. The README explains all six groups. Invent the example, and never
    paste a real token.
 2. **Widen a rule before you add one.** Add the new part to
-   `tests/fixtures/failure-text-mutants.php`, or the second test below won't check it. A new
-   rule needs an example that no other rule catches.
+   `tests/fixtures/failure-text-mutants.php`, and update that rule's other rows to match its
+   new text. The second test below checks only the parts listed there, and stops if a row no
+   longer matches. A new rule needs an example that no other rule catches.
 3. **Run both tests:**
 
    ```sh
