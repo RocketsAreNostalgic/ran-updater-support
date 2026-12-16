@@ -30,10 +30,11 @@ tells you what's wrong without repeating the name.
 show the name, take it from the list you passed in, then shorten and escape it.
 
 `RegularFileStat::read()` and `WordPressHeaders::read()` return `null` when they can't read
-a file, without saying why.
+a file, without saying why. `WordPressHeaders` also throws `RuntimeException` if the search
+for headers itself fails.
 
-A negative entry count or limit is a mistake in the calling code, not a bad archive. Those
-throw `InvalidArgumentException`.
+A negative entry count or an invalid limit is a mistake in the calling code, not a bad
+archive. Those throw `InvalidArgumentException`.
 
 ## How do I add a code?
 
@@ -56,10 +57,12 @@ text: strict for text from outside, and display for sentences we wrote. The exam
 run the same examples in their own tests.
 
 1. **Add an example first.** If unsafe text got through, put it in `hostile`. If safe text
-   was dropped and has to pass, put it in `benign`. Invent the example, and never paste a
-   real token.
-2. **Widen a rule before you add one.** A new rule needs an example that no other rule
-   catches.
+   was dropped and has to pass, put it in `benign`. If only the strict check should drop it,
+   use `strict_only`. The README explains all six groups. Invent the example, and never
+   paste a real token.
+2. **Widen a rule before you add one.** Add the new part to
+   `tests/fixtures/failure-text-mutants.php`, or the second test below won't check it. A new
+   rule needs an example that no other rule catches.
 3. **Run both tests:**
 
    ```sh
@@ -67,8 +70,8 @@ run the same examples in their own tests.
    composer test:failure-text-mutation
    ```
 
-   The second removes each rule in turn, and fails if no example notices. That shows you a
-   rule that isn't doing anything.
+   The second removes each rule in turn, and each part listed in that file. It fails if no
+   example notices, which shows you a rule that isn't doing anything.
 
 **It's better to drop a harmless message than to show a secret.** If harmless text is
 dropped, don't loosen the rule just for that. Note it in the README, and let the other
