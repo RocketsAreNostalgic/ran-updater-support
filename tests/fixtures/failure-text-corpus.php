@@ -174,6 +174,8 @@ return ( static function (): array {
 		'header proxy authorization'              => 'Proxy-Authorization: basic abcdefgh',
 		'header www authenticate'                 => 'WWW-Authenticate: realm is private',
 		'header api key'                          => 'api-key: abcdefgh',
+		'header private token'                    => 'Private-Token: abc def',
+		'header private token space before colon' => 'pRiVaTe-tOkEn : abc def',
 		'header x api key'                        => 'X-API-Key: abcdefgh',
 		'header x auth token'                     => 'X-Auth-Token: abcdefgh',
 		'header x access token'                   => 'X-Access-Token: abcdefgh',
