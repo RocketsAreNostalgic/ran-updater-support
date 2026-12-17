@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.15](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.14...v1.0.0-beta.15) (2026-12-17)
+
+
+### Bug Fixes
+
+* **failure-text:** screen Private-Token header parity ([#102](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/102)) ([755ee8d](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/755ee8de7b95b5146bb5914212d5aa8b9d005bd2))
+
 ## [1.0.0-beta.14](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.13...v1.0.0-beta.14) (2026-12-14)
 
 
