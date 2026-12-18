@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.0.0-beta.16](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.15...v1.0.0-beta.16) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* align Support API names with WordPress conventions ([#37](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/37))
+
+### Features
+
+* add repository-relative path primitive ([#21](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/21)) ([0e78ef2](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/0e78ef24e52480380b09b9b92ef6285f5d4e2a05))
+* add shared updater support with archive safety contracts ([fd3b971](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/fd3b9714494e08d15a905fb07fb26d40f5b116cf))
+* **archive:** add shared ZIP entry size and ratio validation ([#78](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/78)) ([f6f71ed](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/f6f71edc6d5578ccd4baa38e76a5f10c9136d2ac))
+* **paths:** add shared package folder name comparison ([#74](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/74)) ([01a4e70](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/01a4e70d24da2908eee79fa393296358a85ee56e))
+* **paths:** detect target working copies ([#69](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/69)) ([f46bb24](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/f46bb24314f2bb1057116bce80f2fabb2a5684c5))
+* **paths:** report path and entry-type failure reasons ([#55](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/55)) ([2d69bcf](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/2d69bcf178ff1dae605858a492b5d2b02712fbd2))
+* **paths:** share package directory rules and derivation ([#72](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/72)) ([a5262e8](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/a5262e8a9ad5785cf48bf53a674a27dbef761252))
+* **primitives:** add UTF-8 support, ZIP policy and helpers ([#85](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/85)) ([1cd9f81](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/1cd9f81ce8e11c66e76e4b3086f89cb437059ee5))
+* **rules:** add GitReferenceSyntax and WebhookAuthorityMatcher ([#89](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/89)) ([a0e202f](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/a0e202f7174e195f99e3fd9a270ec4d4da7bef65))
+* **text:** add shared failure-text screener ([#58](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/58)) ([91c5a77](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/91c5a776f88b61b24cb1cca7772a1252d962b91b))
+
+
+### Bug Fixes
+
+* **archive:** type archive errors and harden path checks ([#94](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/94)) ([c3415b3](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/c3415b3041ebc1956bfdd7689b8a51188e7bb664))
+* **docs:** clarify unpublished prerelease recovery ([#15](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/15)) ([e8e85fa](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/e8e85fa7e4a27e8d774b4d831f5f4b819aee71d7))
+* **failure-text:** add word boundary to sk- token pattern ([#97](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/97)) ([774ea0d](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/774ea0dda4956c1c9d54c9fafdc4414a3af18e21))
+* **failure-text:** screen Private-Token header parity ([#102](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/102)) ([755ee8d](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/755ee8de7b95b5146bb5914212d5aa8b9d005bd2))
+* **paths:** align PackageDirectory, path bounds and ZIP origins ([#86](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/86)) ([b150998](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/b15099887d4f83af0ace533301a010ed48c1f53a))
+* **paths:** skip working-copy probes for an empty target ([#79](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/79)) ([58200cc](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/58200ccc7b66aec4da652029f52a9ae45954f922))
+* recover unpublished beta.1 release ([#16](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/16)) ([3ab31c1](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/3ab31c1dc90b0e411549a33b1e818b1c1be5830e))
+* recover unpublished beta.2 release ([#19](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/19)) ([e6cad27](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/e6cad27c1b0c8ad89c166dc4913ac7a9f408035c))
+* **release:** accept SemVer prerelease transitions ([#32](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/32)) ([f235c41](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/f235c41f47c38b989fd8fe4b8f4f187bb4ce3456))
+* **text:** allow clock times despite the attached-colon rule ([#66](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/66)) ([acba35f](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/acba35f3c008318bb26bbc17a0b2273993358024))
+* **text:** drop credential header names in every mode ([#64](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/64)) ([91677c7](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/91677c790ceb4c147897eb6d3dddef6e89d4f617))
+* **text:** drop credential words beside any word in strict() ([#61](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/61)) ([469936e](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/469936e689fe2f0ddf3cc06bfe9d583453b0a946))
+
+
+### Code Refactoring
+
+* align Support API names with WordPress conventions ([#37](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/37)) ([7b15fa0](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/7b15fa01d8d9c1bc73cec28b64af12d7c95b7cfc))
+
+## [1.0.0-beta.15](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.14...v1.0.0-beta.15) (2026-12-17)
+
+
+### Bug Fixes
+
+* **failure-text:** screen Private-Token header parity ([#102](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/102)) ([755ee8d](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/755ee8de7b95b5146bb5914212d5aa8b9d005bd2))
+
 ## [1.0.0-beta.14](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.13...v1.0.0-beta.14) (2026-12-14)
 
 
