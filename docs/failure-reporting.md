@@ -1,5 +1,9 @@
 # Reporting failures
 
+**Updater support technical documentation** · Rockets Are Nostalgic
+
+---
+
 This page is for maintainers changing how this package reports a problem. Booster and both
 updaters rely on two promises:
 
