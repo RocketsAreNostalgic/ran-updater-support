@@ -55,14 +55,14 @@ own message. Check both updaters, and say so in the pull request.
 
 ## How do I change what text is allowed?
 
-The [README](../README.md#failure-text) lists every rule, and the two main ways to check
+[Failure text](failure-text.md) lists every rule, and the two main ways to check
 text: strict for text from outside, and display for sentences we wrote. The examples in
 `tests/fixtures/failure-text-corpus.php` decide whether a rule is right. The other packages
 run the same examples in their own tests.
 
 1. **Add an example first.** If unsafe text got through, put it in `hostile`. If safe text
    was dropped and has to pass, put it in `benign`. If only the strict check should drop it,
-   use `strict_only`. The README explains all six groups. Invent the example, and never
+   use `strict_only`. [Failure text](failure-text.md#cross-package-corpus-contract) explains all six groups. Invent the example, and never
    paste a real token.
 2. **Widen a rule before you add one.** Add the new part to
    `tests/fixtures/failure-text-mutants.php`, and update that rule's other rows to match its
@@ -79,7 +79,7 @@ run the same examples in their own tests.
    example notices, which shows you a rule that isn't doing anything.
 
 **It's better to drop a harmless message than to show a secret.** If harmless text is
-dropped, don't loosen the rule just for that. Note it in the README, and let the other
+dropped, don't loosen the rule just for that. Note it in [Failure text](failure-text.md#what-harmless-text-is-dropped-too), and let the other
 package use its fixed code instead.
 
 Some things have to stay as they are:
@@ -88,5 +88,5 @@ Some things have to stay as they are:
 - It stays one class that needs no WordPress, network, or extra PHP extension.
 - The namespace appears in the file exactly once. The release updater copies the file and
   changes that one line, and refuses it otherwise.
-- The examples stay plain ASCII, in the same six groups. If you change the groups, tell the
+- The file of examples stays plain ASCII, so write other characters as escapes. Keep the same six groups. If you change the groups, tell the
   other packages how to update.

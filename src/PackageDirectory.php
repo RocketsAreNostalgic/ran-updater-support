@@ -111,7 +111,7 @@ final class PackageDirectory {
 
 	/**
 	 * Case-insensitive filesystem key: ASCII A-Z folded to a-z, every other byte unchanged.
-	 * Bind it against LOWER(column) in SQL; see the README for that form's collation precondition.
+	 * Bind it against LOWER(column) in SQL; see docs/package-folders.md for the collation it needs.
 	 */
 	public static function collision_key( string $name ): string {
 		return strtolower( $name );
