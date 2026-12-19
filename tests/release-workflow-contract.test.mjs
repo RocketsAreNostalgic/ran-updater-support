@@ -25,7 +25,11 @@ test("release workflow is a thin pinned Profile A caller", () => {
   assert.match(workflow, /expected-workflow-path: \.github\/workflows\/ci\.yml/);
   assert.match(
     workflow,
-    /release-pr-head: release-please--branches--main--components--ran\/updater-support/,
+    /release-pr-head: release-please--branches--main--components--rocketsarenostalgic\/updater-support/,
+  );
+  assert.equal(
+    releaseConfig.packages["."]["package-name"],
+    "rocketsarenostalgic/updater-support",
   );
   assert.match(workflow, /actions: write/);
   assert.doesNotMatch(workflow, /repository_dispatch/);

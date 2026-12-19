@@ -1,6 +1,6 @@
 # RAN Updater Support
 
-`ran/updater-support` provides shared archive, failure-text, local file, Git named-reference, and webhook-authority primitives for RAN updater packages. The library supports PHP 8.2 and later 8.x releases without WordPress. Archive policy evaluates the metadata supplied by the caller.
+`rocketsarenostalgic/updater-support` provides shared archive, failure-text, local file, Git named-reference, and webhook-authority primitives for RAN updater packages. The library supports PHP 8.2 and later 8.x releases without WordPress. Archive policy evaluates the metadata supplied by the caller.
 
 `ArchiveSafety::path_failure()` validates ASCII relative paths by default, with one optional trailing slash. It can also validate UTF-8 paths when explicitly enabled. It rejects control and format characters, line and paragraph separators, traversal, empty components, Windows-reserved names, unsafe punctuation, trailing spaces or dots, and paths or components over the documented byte limits.
 
@@ -662,3 +662,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before proposing a change. Use
 [SUPPORT.md](SUPPORT.md) for non-sensitive support and
 [SECURITY.md](SECURITY.md) for confidential vulnerability reports. Participation
 is governed by [RAN Code of Conduct](https://github.com/RocketsAreNostalgic/.github/blob/main/CODE_OF_CONDUCT.md).
+
+## License
+
+Licensed under [GPL-2.0-or-later](LICENSE). That doesn't cover the Rockets Are
+Nostalgic™ and RAN Booster™ names and logos, which are our trademarks. See
+[Notices](NOTICE.md).

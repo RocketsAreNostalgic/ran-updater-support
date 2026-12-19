@@ -1,6 +1,6 @@
 # Agent guidance
 
-This is the independent `ran/updater-support` Composer library. Keep committed
+This is the independent `rocketsarenostalgic/updater-support` Composer library. Keep committed
 files suitable for public distribution. Shared utilities need concrete consumers
 with equivalent behavior; keep updater orchestration in its owning package.
 
