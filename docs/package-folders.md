@@ -6,7 +6,7 @@
 
 This page is for developers validating WordPress plugin or theme folder names, comparing installed folders against source-derived names, or normalizing repository-relative subdirectories. It covers `PackageDirectory`, `RepositoryRelativePath`, and `InvalidRepositoryPathException`.
 
-Both classes are pure PHP with no filesystem or WordPress dependency. Core, the branch updater, and the release updater all use them.
+All three classes are pure PHP with no filesystem or WordPress dependency. Core, the branch updater, and the release updater all use them.
 
 ## Common usage
 

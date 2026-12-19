@@ -122,7 +122,7 @@ Kept on purpose: `;` before a space or at the end of text, bare filenames such a
 - **Bare hostnames, IP addresses, and filenames** without `/`, `:`, or `@` (such as `db.internal`, `192.168.0.1`, `wp-config.php`). Shape rules detect paths and URLs by their separators, not by name.
 - **Short or low-contrast random tokens:**
   - Under 16 characters: no length or chunk rule triggers (only an accidental token prefix or credential-word match catches it).
-  - 16 to 23 characters, mixed case and digits: caught when the token contains a digit, an uppercase letter, **and** a lowercase letter (or is all hex). Random `[0-9A-Za-z]` tokens that omit one of those three character classes still pass. In a 2,000-sample random check per length under `strict()`, roughly 94% were caught at 16 characters and 99% at 23 characters, reaching 100% by 24 characters; treat those figures as empirical estimates, not guarantees.
+  - 16 to 23 characters, mixed case and digits: caught when the token contains a digit, an uppercase letter, **and** a lowercase letter (or is all hex). Random `[0-9A-Za-z]` tokens that omit one of those three character classes still pass. In a 2,000-sample random check per length under `strict()`, roughly 94% were caught at 16 characters and 98% at 23 characters, reaching 100% by 24 characters; treat those figures as empirical estimates, not guarantees.
   - 16 to 23 characters, lowercase letters and digits with no uppercase: passes unless all hex (`[0-9a-f]{16}`) or matching a prefix/word.
   - Lowercase letters only: passes below 25 characters, and at any length when split by separators into parts under 25 characters.
 - **Unlisted vendor tokens and custom encodings** that do not match any named prefix or token shape.
