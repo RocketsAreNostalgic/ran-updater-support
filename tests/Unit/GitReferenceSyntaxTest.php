@@ -30,6 +30,8 @@ final class GitReferenceSyntaxTest extends TestCase {
 			'255 ASCII bytes'             => array( str_repeat( 'a', 255 ) ),
 			'127 two-byte UTF-8 chars'    => array( str_repeat( "\xC3\xA9", 127 ) ),
 			'255 bytes mixed UTF-8 ASCII' => array( str_repeat( "\xC3\xA9", 127 ) . 'a' ),
+			'accented UTF-8 branch'       => array( 'feature/café' ),
+			'multibyte UTF-8 release tag' => array( 'release/日本語-1.0' ),
 		);
 	}
 
@@ -91,6 +93,15 @@ final class GitReferenceSyntaxTest extends TestCase {
 			'lowercase lock suffix parent segment' => array( 'feature.lock/branch' ),
 			'uppercase LOCK suffix parent segment' => array( 'feature.LOCK/branch' ),
 			'dot lock alone'                       => array( '.lock' ),
+			'invalid UTF-8 bytes'                  => array( "b\xFF\xFE" ),
+			'truncated UTF-8 sequence'             => array( "feature/\xC3" ),
+			'bidi right-to-left override'          => array( "b\u{202E}x" ),
+			'zero-width space format char'         => array( "main\u{200B}branch" ),
+			'zero-width joiner format char'        => array( "main\u{200D}branch" ),
+			'byte order mark format char'          => array( "\u{FEFF}main" ),
+			'unicode C1 control char (NEL)'        => array( "main\u{0085}branch" ),
+			'unicode line separator'               => array( "main\u{2028}branch" ),
+			'unicode paragraph separator'          => array( "main\u{2029}branch" ),
 		);
 	}
 

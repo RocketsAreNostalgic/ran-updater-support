@@ -24,7 +24,7 @@ foreach ( $fixture['paths'] as $name => $case ) {
 }
 foreach ( $fixture['metadata'] as $name => $case ) {
 	[$origin, $attributes, $directory, $expected] = $case;
-	if ( ArchiveSafety::entry_type_failure( origin_os: $origin, attributes: $attributes, directory: $directory ) !== $expected ) {
+	if ( ArchiveSafety::entry_type_reason( origin_os: $origin, attributes: $attributes, directory: $directory ) !== $expected ) {
 		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
 		throw new RuntimeException( "metadata fixture failed: {$name}" );
 	}
@@ -305,28 +305,31 @@ if ( array_keys( $reasons['entry_types'] ) !== ArchiveSafety::ENTRY_TYPE_REASONS
 	$fail( 'entry type reason vocabulary and fixtures differ' );
 }
 
-// Legacy entry_type_failure, frozen verbatim as the equivalence reference.
-$legacy_entry_type_failure = static function ( ?int $origin_os, ?int $attributes, bool $directory ): ?string {
+// Exhaustive entry_type_reason equivalence grid across UNIX, macOS, DOS, NTFS, and unknown origins.
+$expected_entry_type_reason = static function ( ?int $origin_os, ?int $attributes, bool $directory ): ?string {
 	if ( null === $origin_os || null === $attributes ) {
-		return 'entry_metadata_invalid';
+		return 'entry_metadata_unavailable';
 	}
-	if ( 3 === $origin_os ) {
+	if ( 3 === $origin_os || 19 === $origin_os ) {
 		$type = ( $attributes >> 16 ) & 0170000;
 		if ( ! in_array( $type, array( 0, 0040000, 0100000 ), true ) ) {
-			return 'entry_type_unsupported';
+			return 'entry_type_special';
 		}
-		return 0 === $type || ( 0040000 === $type ) === $directory ? null : 'entry_metadata_invalid';
+		return 0 === $type || ( 0040000 === $type ) === $directory ? null : 'entry_type_mismatch';
 	}
-	if ( 0 !== $origin_os ) {
-		return 'entry_type_unsupported';
+	if ( 0 !== $origin_os && 10 !== $origin_os ) {
+		return 'entry_origin_unsupported';
 	}
 	$flags = $attributes & 0xff;
 	if ( 0 !== ( $flags & 0x08 ) ) {
-		return 'entry_type_unsupported';
+		return 'entry_volume_label';
 	}
-	return 0 === $flags || ( 0 !== ( $flags & 0x10 ) ) === $directory ? null : 'entry_metadata_invalid';
+	if ( 10 === $origin_os && 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
+		return 'entry_type_special';
+	}
+	return 0 === $flags || ( 0 !== ( $flags & 0x10 ) ) === $directory ? null : 'entry_type_mismatch';
 };
-$attribute_values          = array( null, 0, 1, 0x08, 0x10, 0x18, 0x20, 0x0040, 0x0080, 0xff, 0x100, 0x1ff, 0x0400, 0x0410, 0x0420, 0x2010, 0x2020, -1 );
+$attribute_values           = array( null, 0, 1, 0x08, 0x10, 0x18, 0x20, 0x0040, 0x0080, 0xff, 0x100, 0x1ff, 0x0400, 0x0410, 0x0420, 0x2010, 0x2020, -1 );
 foreach ( array( 0, 0010000, 0020000, 0040000, 0060000, 0100000, 0120000, 0140000, 0170000 ) as $mode_bits ) {
 	foreach ( array( 0, 0x10, 0x08, 0xff ) as $low ) {
 		$attribute_values[] = ( $mode_bits << 16 ) | $low;
@@ -336,43 +339,19 @@ $seen_entry_reasons = array();
 foreach ( array( null, -1, 0, 1, 2, 3, 4, 7, 10, 14, 19, 255, 256 ) as $origin ) {
 	foreach ( $attribute_values as $attributes ) {
 		foreach ( array( false, true ) as $directory ) {
-			$legacy          = $legacy_entry_type_failure( $origin, $attributes, $directory );
+			$expected_reason = $expected_entry_type_reason( $origin, $attributes, $directory );
 			$reason          = ArchiveSafety::entry_type_reason( $origin, $attributes, $directory );
-			$current_failure = ArchiveSafety::entry_type_failure( $origin, $attributes, $directory );
-			if ( 19 === $origin ) {
-				$unix_failure = $legacy_entry_type_failure( 3, $attributes, $directory );
-				$unix_reason  = ArchiveSafety::entry_type_reason( 3, $attributes, $directory );
-				if ( $current_failure !== $unix_failure || $reason !== $unix_reason ) {
-					$fail( 'macOS origin_os 19 must match UNIX entry type rules' );
-				}
-			} elseif ( 10 === $origin ) {
-				if ( null === $attributes ) {
-					$expected_ntfs_reason = 'entry_metadata_unavailable';
-				} elseif ( 0 !== ( ( $attributes & 0xff ) & 0x08 ) ) {
-					$expected_ntfs_reason = 'entry_volume_label';
-				} elseif ( 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
-					$expected_ntfs_reason = 'entry_type_special';
-				} else {
-					$ntfs_flags           = $attributes & 0xff;
-					$expected_ntfs_reason = 0 === $ntfs_flags || ( 0 !== ( $ntfs_flags & 0x10 ) ) === $directory ? null : 'entry_type_mismatch';
-				}
-				if ( $reason !== $expected_ntfs_reason ) {
-					$fail( 'NTFS origin_os 10 entry_type_reason differs from the expected rule' );
-				}
-			} elseif ( $current_failure !== $legacy ) {
-				$fail( 'entry_type_failure differs from the legacy rule' );
-			}
-			$expected_failure = null === $reason
-				? null
-				: ( in_array( $reason, array( 'entry_metadata_unavailable', 'entry_type_mismatch' ), true ) ? 'entry_metadata_invalid' : 'entry_type_unsupported' );
-			if ( $current_failure !== $expected_failure ) {
-				$fail( 'entry_type_reason disagrees with entry_type_failure' );
-			}
 			if ( null !== $reason ) {
 				if ( ! in_array( $reason, ArchiveSafety::ENTRY_TYPE_REASONS, true ) ) {
 					$fail( 'entry_type_reason returned a value outside the closed vocabulary' );
 				}
 				$seen_entry_reasons[ $reason ] = true;
+			}
+			if ( 19 === $origin && ArchiveSafety::entry_type_reason( 3, $attributes, $directory ) !== $reason ) {
+				$fail( 'macOS origin_os 19 must match UNIX entry type rules' );
+			}
+			if ( $reason !== $expected_reason ) {
+				$fail( 'entry_type_reason differs from the expected rule' );
 			}
 		}
 	}

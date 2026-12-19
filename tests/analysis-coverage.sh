@@ -4,7 +4,20 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 php "$root/tests/analysis-coverage.php"
 php "$root/tests/analysis-coverage.php" "$root" --maintained
 fixture="$(mktemp -d)"
-trap 'rm -rf "$fixture"' EXIT
+completed=0
+cleanup() {
+    local rc=$?
+    rm -rf "$fixture"
+    # Bash 3.2 reports status 0 inside an EXIT trap after a set -u abort.
+    if [[ $rc -eq 0 && $completed -ne 1 ]]; then rc=1; fi
+    exit "$rc"
+}
+trap cleanup EXIT
+sed_in_place() {
+    local expr="$1"
+    local file="$2"
+    sed "$expr" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
 cp "$root/composer.json" "$root/composer.lock" "$root/phpstan.neon" "$root/phpstan-maintained.neon" "$fixture/"
 cp -R "$root/src" "$fixture/src"
 ln -s "$root/vendor" "$fixture/vendor"
@@ -65,11 +78,11 @@ printf '<?php\nconst RAN_SUPPORT_FIXTURE_ONLY = 1;\n' > "$fixture/tests/developm
 printf '<?php\necho RAN_SUPPORT_FIXTURE_ONLY;\n' > "$fixture/scan-isolation.php"
 if analyze > "$fixture/isolation.json" 2> "$fixture/isolation.log"; then exit 1; fi
 grep -q 'RAN_SUPPORT_FIXTURE_ONLY' "$fixture/isolation.json"
-sed -i 's/analyseAndScan:/analyse:/' "$fixture/phpstan.neon"
+sed_in_place 's/analyseAndScan:/analyse:/' "$fixture/phpstan.neon"
 analyze > "$fixture/leaked.json"
 rm "$fixture/scan-isolation.php"
 cp "$root/phpstan.neon" "$fixture/phpstan.neon"
-sed -i 's/- \.$/- src/' "$fixture/phpstan.neon"
+sed_in_place 's/- \.$/- src/' "$fixture/phpstan.neon"
 if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&1; then exit 1; fi
 grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
 echo 'PASS inclusive analysis: root, nested, split/moved, role collision, exclusions and unsupported extensions.'
@@ -87,10 +100,10 @@ for path in tests/new-fixtures/contract.php scripts/maintenance.php; do
     rm "$fixture/$path"
 done
 for configuration in phpstan.neon phpstan-maintained.neon; do
-    sed -i 's/level: 8/level: 4/' "$fixture/$configuration"
+    sed_in_place 's/level: 8/level: 4/' "$fixture/$configuration"
     args=()
     if [[ "$configuration" == phpstan-maintained.neon ]]; then args=(--maintained); fi
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
     cp "$root/$configuration" "$fixture/$configuration"
 done
@@ -125,35 +138,35 @@ for mode in production maintained; do
     for path in template.phtml template.inc template.html template.htm template template.unknown template.json template.lock template.neon template.xml template.yml; do
         for opening in '<?php ran_support_missing_contract();' '<?= ran_support_missing_contract();'; do
             php "$root/tests/generate-template-prefix.php" "$opening" > "$fixture/$prefix$path"
-            if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+            if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
             grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
             rm "$fixture/$prefix$path"
         done
     done
     printf 'An inert example: <?php ran_support_missing_contract();\n' > "$fixture/$prefix"example.md
-    php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}"
+    php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"}
     rm "$fixture/$prefix"example.md
     # Only an actual Bash driver may quote a PHP fixture under the shell suffix.
     for shebang in '#!/usr/bin/env bash' '#!/bin/bash'; do
         printf '%s\nprintf '\''<main><?php fixture(); ?></main>'\''\n' "$shebang" > "$fixture/$prefix"example.sh
-        php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}"
-        sed -i '1d' "$fixture/$prefix"example.sh
-        if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+        php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"}
+        sed_in_place '1d' "$fixture/$prefix"example.sh
+        if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
         grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
         printf '%s\n<?php ran_support_missing_contract();\n' "$shebang" > "$fixture/$prefix"example.sh
-        if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+        if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
         grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
         rm "$fixture/$prefix"example.sh
     done
     printf '<?php\necho json_validate( "{}" );\n' > "$fixture/$prefix"compatibility.php
     if composer --no-plugins --no-interaction --working-dir="$fixture" "analyze:$mode" -- --error-format=json > "$fixture/compatibility.json" 2> "$fixture/negative.log"; then exit 1; fi
     php "$root/tests/assert-analysis-diagnostic.php" "$fixture/compatibility.json" "$fixture/$prefix"compatibility.php function.notFound json_validate
-    sed -i 's/phpVersion: 80200/phpVersion: 80300/' "$fixture/$configuration"
+    sed_in_place 's/phpVersion: 80200/phpVersion: 80300/' "$fixture/$configuration"
     composer --no-plugins --no-interaction --working-dir="$fixture" "analyze:$mode" -- --error-format=json > "$fixture/compatibility-raised.json"
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
-    sed -i '/phpVersion:/d' "$fixture/$configuration"
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    sed_in_place '/phpVersion:/d' "$fixture/$configuration"
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
     cp "$root/$configuration" "$fixture/$configuration"
     rm "$fixture/$prefix"compatibility.php
@@ -172,18 +185,18 @@ for mode in production maintained; do
     for suffix in tpl inc phtml custom; do
         printf '<main><? echo "executed"; ?>' > "$fixture/$prefix"short.$suffix
         for enabled in 0 1; do
-            if php -d short_open_tag="$enabled" "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+            if php -d short_open_tag="$enabled" "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
             grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
         done
         rm "$fixture/$prefix"short.$suffix
     done
     printf '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><root/>' > "$fixture/$prefix"example.xml
-    php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}"
+    php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"}
     printf '<? echo "executed"; ?>' >> "$fixture/$prefix"example.xml
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
     printf '<?xmlfake payload?><root/>' > "$fixture/$prefix"example.xml
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
     rm "$fixture/$prefix"example.xml
 done
@@ -199,7 +212,7 @@ for mode in production maintained; do
         "FIRST=1 SECOND=two php -r 'echo 1;'" "env VAR=1 php -r 'echo 1;'" \
         'result=$(php)' '(php -n)' 'VAR=1 php < code'; do
         printf '%s\n' '#!/usr/bin/env bash' "$command" > "$fixture/$prefix"inline.sh
-        if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+        if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
         grep -q 'Inline or STDIN PHP requires' "$fixture/guard.log"
         rm "$fixture/$prefix"inline.sh
     done
@@ -215,15 +228,16 @@ for mode in production maintained; do
         '(php src/helper.php < input)' \
         'VAR=1 php src/helper.php < input'; do
         printf '%s\n' '#!/usr/bin/env bash' "$command" > "$fixture/$prefix"inline.sh
-        php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}"
+        php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"}
         rm "$fixture/$prefix"inline.sh
     done
     rm "$fixture/src/helper.php"
     for invocation in 'spawnSync("php", ["-r", "echo 1;"])' 'spawnSync("php", ["--run", "echo 1;"])' 'spawnSync("php", [])' 'spawnSync("php", { input: "fixture" })'; do
         printf '%s\n' "$invocation" > "$fixture/$prefix"inline.mjs
-        if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+        if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
         grep -q 'Inline or STDIN Node PHP requires' "$fixture/guard.log"
         rm "$fixture/$prefix"inline.mjs
     done
 done
 echo 'PASS ordinary inline and STDIN PHP fail closed in shell and Node drivers.'
+completed=1

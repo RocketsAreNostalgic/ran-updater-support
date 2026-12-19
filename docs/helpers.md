@@ -147,9 +147,10 @@ GitReferenceSyntax::is_valid_named_reference( '-main' );          // false
 - no leading `-` or `/`, no trailing `/` or `.`,
 - no `..`, `@{`, or `//`,
 - no ASCII control bytes (`0x00`–`0x1F`, `0x7F`), space (`0x20`), or `~ ^ : ? * [ \ %`,
-- no `/`-separated segment that is empty, starts with `.`, or ends with `.lock` (ASCII case-insensitive).
+- no `/`-separated segment that is empty, starts with `.`, or ends with `.lock` (ASCII case-insensitive),
+- valid UTF-8 with no Unicode control, format, or line/paragraph separator characters (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), matching `ArchiveSafety::path_failure()`.
 
-Any other bytes are accepted within the 255-byte limit. It doesn't check that they're valid UTF-8, or refuse non-ASCII control characters.
+Valid non-ASCII UTF-8 branch names (for example `feature/café` or `release/日本語-1.0`) are accepted within the 255-byte limit. Sequences that include invisible format characters (such as bidi overrides or ZWJ-joined emoji like `feat/👩‍💻`) are rejected by `\p{Cf}`.
 
 ## WebhookAuthorityMatcher
 

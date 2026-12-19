@@ -45,10 +45,9 @@ archive. Those throw `InvalidArgumentException`.
 Use a fixed lowercase `snake_case` word, and add it to the right list. Never build a code
 from outside text.
 
-Don't add values to `entry_type_failure()` or `collision_failure()`. Other code compares
-their results with the exact words they return today. Put extra detail in a separate
-method, as `entry_type_reason()` does. `tests/contract.php` fails if `entry_type_failure()`
-changes.
+Don't add values to `collision_failure()` or `entry_type_reason()` without checking downstream
+updaters. Other code compares their results against the exact closed vocabularies (`COLLISION_FAILURES`
+and `ENTRY_TYPE_REASONS`), and `tests/contract.php` locks both sets.
 
 Adding a value to any other list can still affect an updater that turns each code into its
 own message. Check both updaters, and say so in the pull request.

@@ -49,9 +49,6 @@ composer install
 composer check
 ```
 
-On a Mac, run `brew install bash gnu-sed` first, and put both ahead of the built-in ones in
-your `PATH`. With the Mac's own Bash, `composer check` can pass without running every test.
-
 `composer check` runs everything. These run one part:
 
 | To check | Run |

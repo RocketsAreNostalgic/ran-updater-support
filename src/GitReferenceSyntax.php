@@ -12,9 +12,10 @@ final class GitReferenceSyntax {
 	/**
 	 * Validate a named Git reference (branch or tag name).
 	 *
-	 * Enforces Git ref-format syntax together with product-level bounds: a
-	 * 255-byte cap, no leading hyphen, no percent sign, and ASCII
-	 * case-insensitive rejection of `.lock` path segments.
+	 * Enforces Git ref-format syntax together with product-level bounds: valid
+	 * UTF-8 without Unicode control/format characters, a 255-byte cap, no
+	 * leading hyphen, no percent sign, and ASCII case-insensitive rejection of
+	 * `.lock` path segments.
 	 */
 	public static function is_valid_named_reference( string $reference ): bool {
 		if (
@@ -29,7 +30,9 @@ final class GitReferenceSyntax {
 			|| str_contains( $reference, '..' )
 			|| str_contains( $reference, '@{' )
 			|| str_contains( $reference, '//' )
+			|| 1 !== preg_match( '//u', $reference )
 			|| 0 !== preg_match( '/[\x00-\x20\x7F~^:?*\[\\\\%]/', $reference )
+			|| 0 !== preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $reference )
 		) {
 			return false;
 		}

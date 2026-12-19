@@ -133,15 +133,15 @@ ZIP external attributes encode file types differently depending on the writer's 
 
 Upper attribute bits on DOS and NTFS entries are never interpreted as Unix mode bits. Missing metadata, unknown origin codes, and contradictory file/directory metadata all fail closed.
 
-Use `ArchiveSafety::entry_type_reason( ?int $origin_os, ?int $attributes, bool $directory ): ?string` when you want the exact cause from `ArchiveSafety::ENTRY_TYPE_REASONS`. If your caller only needs a two-way split (`entry_metadata_invalid` vs. `entry_type_unsupported`), `ArchiveSafety::entry_type_failure( ?int $origin_os, ?int $attributes, bool $directory ): ?string` maps those five reasons onto two fixed codes:
+Use `ArchiveSafety::entry_type_reason( ?int $origin_os, ?int $attributes, bool $directory ): ?string` to classify entry type metadata against `ArchiveSafety::ENTRY_TYPE_REASONS`:
 
-| `entry_type_reason()` (`ENTRY_TYPE_REASONS`) | `entry_type_failure()` | Meaning |
-| --- | --- | --- |
-| `entry_metadata_unavailable` | `entry_metadata_invalid` | `$origin_os` or `$attributes` is `null`. |
-| `entry_type_mismatch` | `entry_metadata_invalid` | The file/directory bit contradicts `$directory`. |
-| `entry_type_special` | `entry_type_unsupported` | UNIX/macOS symlink, device, or other non-regular mode; or NTFS reparse-point or device flag. |
-| `entry_origin_unsupported` | `entry_type_unsupported` | Origin OS code is not `0`, `3`, `10`, or `19`. |
-| `entry_volume_label` | `entry_type_unsupported` | DOS or NTFS volume label flag (`0x08`) is set. |
+| `entry_type_reason()` (`ENTRY_TYPE_REASONS`) | Meaning |
+| --- | --- |
+| `entry_metadata_unavailable` | `$origin_os` or `$attributes` is `null`. |
+| `entry_type_mismatch` | The file/directory bit contradicts `$directory`. |
+| `entry_type_special` | UNIX/macOS symlink, device, or other non-regular mode; or NTFS reparse-point or device flag. |
+| `entry_origin_unsupported` | Origin OS code is not `0`, `3`, `10`, or `19`. |
+| `entry_volume_label` | DOS or NTFS volume label flag (`0x08`) is set. |
 
 ## Shared ZIP size, count, and encryption policy
 
@@ -276,7 +276,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 
 ## What guarantees do reason codes provide?
 
-- Every reason code, except the two from `entry_type_failure()`, belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, or `TemporaryArchiveException::REASONS`).
+- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, or `TemporaryArchiveException::REASONS`).
 - Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
 - Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
 - Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.
