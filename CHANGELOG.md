@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0-beta.18](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.17...v1.0.0-beta.18) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **archive:** harden Git ref UTF-8, retire legacy check, fix sh ([#111](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/111))
+
+### Bug Fixes
+
+* **archive:** harden Git ref UTF-8, retire legacy check, fix sh ([#111](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/111)) ([30c1165](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/30c1165e75ad106c16332111757868d6d6e14701))
+
 ## [1.0.0-beta.17](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.16...v1.0.0-beta.17) (2026-12-19)
 
 
