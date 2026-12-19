@@ -1,0 +1,290 @@
+# Archives
+
+**Updater support technical documentation** · Rockets Are Nostalgic
+
+---
+
+This page is for developers validating ZIP archives before extraction or managing temporary archive files during a synchronous operation. It explains how to use `ArchiveSafety` and `TemporaryArchive`, what each policy rejects, and what every reason code means.
+
+`ArchiveSafety` evaluates entry metadata that you supply. It never opens a ZIP, touches the filesystem, or extracts files. `TemporaryArchive` manages a single temporary local file from allocation through verification and cleanup.
+
+## How do I check a ZIP archive?
+
+Start by checking the entry count and computing the expanded byte budget from your artifact size limit. Then check each entry's path, type metadata, and size policy, subtract its declared size from the remaining budget, and finish with a collision check over all admitted entries.
+
+```php
+use RAN\UpdaterSupport\V1\ArchiveSafety;
+
+$maximum_artifact_bytes = 5 * 1024 * 1024; // 5 MiB
+
+// 1. Check the total entry count.
+$count_failure = ArchiveSafety::entry_count_failure( 2 ); // null
+
+// 2. Compute the expanded-size budget (4x the artifact limit).
+$remaining = ArchiveSafety::maximum_expanded_bytes( $maximum_artifact_bytes ); // 20971520
+
+// 3. Inspect each entry.
+$entries = array();
+$raw_entries = array(
+	array(
+		'name'       => 'example/',
+		'origin_os'  => 3,
+		'attributes' => 0040755 << 16,
+		'stat'       => array( 'size' => 0, 'comp_size' => 0, 'encryption_method' => 0 ),
+	),
+	array(
+		'name'       => 'example/assets/icon.svg',
+		'origin_os'  => 3,
+		'attributes' => 0100644 << 16,
+		'stat'       => array( 'size' => 1024, 'comp_size' => 512, 'encryption_method' => 0 ),
+	),
+);
+
+foreach ( $raw_entries as $raw ) {
+	$inspected = ArchiveSafety::inspect_path( $raw['name'] );
+	if ( null !== $inspected['failure'] ) {
+		throw new RuntimeException( $inspected['failure'] );
+	}
+
+	$entry = $inspected['entry'];
+
+	$type_failure = ArchiveSafety::entry_type_reason(
+		origin_os: $raw['origin_os'],
+		attributes: $raw['attributes'],
+		directory: $entry['directory'],
+	);
+	if ( null !== $type_failure ) {
+		throw new RuntimeException( $type_failure );
+	}
+
+	$policy_failure = ArchiveSafety::entry_policy_failure(
+		$raw['stat'],
+		$entry['directory'],
+		$remaining,
+	);
+	if ( null !== $policy_failure ) {
+		throw new RuntimeException( $policy_failure );
+	}
+
+	$remaining -= $raw['stat']['size'];
+	$entries[]  = $entry;
+}
+
+// 4. Check for duplicate paths or a file used as a parent folder.
+$collision = ArchiveSafety::collision_failure( $entries ); // null
+```
+
+**Verify the real stream during extraction too.** ZIP central-directory headers can lie about entry sizes. `ArchiveSafety` rejects bad declared metadata before you inflate anything, but your extractor still must enforce byte limits on the actual decompressed stream.
+
+## Checking entry paths
+
+Three methods validate archive entry names. Choose based on what you need back:
+
+| Method | Returns on admission | Returns on rejection | When to use |
+| --- | --- | --- | --- |
+| `ArchiveSafety::inspect_path( string $name, bool $allow_utf8 = false )` | `['entry' => ['path' => string, 'directory' => bool], 'failure' => null]` | `['entry' => null, 'failure' => string]` | Prefer this when you need both the normalized entry and the reason code in one pass. |
+| `ArchiveSafety::path_failure( string $name, bool $allow_utf8 = false )` | `null` | One value from `ArchiveSafety::PATH_FAILURES` | Use when you only need to know whether a name is safe and why it failed. |
+| `ArchiveSafety::normalize_path( string $name, bool $allow_utf8 = false )` | `['path' => string, 'directory' => bool]` | `null` | Use when you only need the normalized entry and do not need a reason code. |
+
+All three accept relative paths with at most one optional trailing `/` (which sets `directory` to `true` and is stripped from `path`). There is no separate directory-depth limit; depth is bounded only by the whole-path byte cap.
+
+### ASCII vs. UTF-8 paths
+
+All three methods allow ASCII paths only by default. Pass `allow_utf8: true` only when your extractor also checks destination-filesystem equivalences such as Unicode normalization and non-ASCII case folding.
+
+Without those extra checks, two visually identical UTF-8 filenames could overwrite each other on a normalizing filesystem without `collision_failure()` noticing. When `allow_utf8: true` is set, valid UTF-8 spellings are preserved unchanged.
+
+### Path limits and failure codes
+
+Whole-name checks run first, followed by per-component checks from left to right. When more than one rule fails, the first failing rule is returned.
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `ArchiveSafety::MAX_PATH_BYTES` | `4096` | Maximum raw entry name length in bytes, including any trailing `/`. |
+| `ArchiveSafety::MAX_COMPONENT_BYTES` | `255` | Maximum length of any single `/`-separated component in bytes. |
+
+`ArchiveSafety::PATH_FAILURES` lists every code `path_failure()` and `inspect_path()` can return, in check order:
+
+| Reason code | When it is returned |
+| --- | --- |
+| `path_empty` | The entry name is an empty string. |
+| `path_too_long` | The raw entry name exceeds `MAX_PATH_BYTES` (4,096 bytes). |
+| `path_absolute` | The entry name starts with `/`. |
+| `path_control_character` | The name contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`), or a Unicode control, format, line separator, or paragraph separator (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`). ASCII control bytes are reported before malformed UTF-8. |
+| `path_unsafe_character` | The name contains malformed UTF-8, a non-ASCII byte while `$allow_utf8` is `false`, or any of `\ : < > " \| ? *`. |
+| `path_empty_component` | The name contains `//`. |
+| `path_dot_segment` | Any component is `.` or `..`. |
+| `component_too_long` | Any component exceeds `MAX_COMPONENT_BYTES` (255 bytes). |
+| `component_trailing_dot_or_space` | Any component ends with `.` or an ASCII space (`' '`). |
+| `component_reserved_name` | Any component matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, or `com`/`lpt` with superscripts `¹`, `²`, `³`), with or without a dot extension, case-insensitive. |
+
+The reserved-name and punctuation rules follow [Microsoft's Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). These are archive admission budgets; the installer must still check its actual destination and filesystem limits.
+
+## Checking entry types
+
+ZIP external attributes encode file types differently depending on the writer's origin operating system, as defined in [PKWARE's ZIP APPNOTE](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) (sections 4.4.2 and 4.4.15). The origin code identifies how the archive writer encoded the entry's attributes, not the operating system running PHP.
+
+| Origin OS code | Platform | Accepted attributes | Rejected attributes |
+| --- | --- | --- | --- |
+| `0` | DOS | Unspecified flags (`0x00`), or directory bit (`0x10`) matching `$directory`. | Volume label bit (`0x08`), or directory bit contradicting `$directory`. |
+| `3` | UNIX | Upper 16-bit mode type is unspecified (`0`), regular file (`0100000`), or directory (`0040000`), matching `$directory` when specified. | Symlinks, devices, FIFOs, sockets, or any other non-regular mode; or mode contradicting `$directory`. |
+| `10` | Windows NTFS | Same as DOS, with no special NTFS bits set. | Volume label bit (`0x08`), device (`0x0040`) or reparse-point (`0x0400`) flags, or directory bit contradicting `$directory`. |
+| `19` | macOS / OS X | Same as UNIX. | Same as UNIX. |
+
+Upper attribute bits on DOS and NTFS entries are never interpreted as Unix mode bits. Missing metadata, unknown origin codes, and contradictory file/directory metadata all fail closed.
+
+Use `ArchiveSafety::entry_type_reason( ?int $origin_os, ?int $attributes, bool $directory ): ?string` when you want the exact cause from `ArchiveSafety::ENTRY_TYPE_REASONS`. If your caller only needs a two-way split (`entry_metadata_invalid` vs. `entry_type_unsupported`), `ArchiveSafety::entry_type_failure( ?int $origin_os, ?int $attributes, bool $directory ): ?string` maps those five reasons onto two fixed codes:
+
+| `entry_type_reason()` (`ENTRY_TYPE_REASONS`) | `entry_type_failure()` | Meaning |
+| --- | --- | --- |
+| `entry_metadata_unavailable` | `entry_metadata_invalid` | `$origin_os` or `$attributes` is `null`. |
+| `entry_type_mismatch` | `entry_metadata_invalid` | The file/directory bit contradicts `$directory`. |
+| `entry_type_special` | `entry_type_unsupported` | UNIX/macOS symlink, device, or other non-regular mode; or NTFS reparse-point or device flag. |
+| `entry_origin_unsupported` | `entry_type_unsupported` | Origin OS code is not `0`, `3`, `10`, or `19`. |
+| `entry_volume_label` | `entry_type_unsupported` | DOS or NTFS volume label flag (`0x08`) is set. |
+
+## Shared ZIP size, count, and encryption policy
+
+### Constants and limits
+
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `ArchiveSafety::MAX_ENTRIES` | `10000` | Maximum number of entries admitted in one archive. |
+| `ArchiveSafety::DEFAULT_MAX_COMPRESSION_RATIO` | `100` | Default maximum uncompressed-to-compressed ratio (`100:1`). |
+| `ArchiveSafety::DEFAULT_COMPRESSION_RATIO_MIN_BYTES` | `131072` | Default minimum uncompressed size (128 KiB) before the ratio check applies. |
+
+### Policy methods
+
+- **`ArchiveSafety::entry_count_failure( int $entries ): ?string`** admits `1` to `10,000` entries. Returns `null` within bounds, or one of `ArchiveSafety::ENTRY_COUNT_FAILURES`: `'archive_empty'` for `0` and `'archive_entry_limit'` above `MAX_ENTRIES`. Throws `InvalidArgumentException` if `$entries < 0`.
+- **`ArchiveSafety::maximum_expanded_bytes( int $maximum_artifact_bytes ): int`** returns four times `$maximum_artifact_bytes`. Throws `InvalidArgumentException` if `$maximum_artifact_bytes < 1` or multiplying by 4 would overflow `PHP_INT_MAX`.
+- **`ArchiveSafety::entry_policy_failure( array $stat, bool $directory, int $remaining_expanded_bytes ): ?string`** validates one entry's `ZipArchive::statIndex()` array against encryption, size, compression ratio, and remaining expanded budget. It requires integer `size`, integer `comp_size`, and a non-negative integer `encryption_method`, accepting only `0` (equal to `ZipArchive::EM_NONE`, without requiring `ext-zip`). It throws `InvalidArgumentException` if `$remaining_expanded_bytes < 0`. Subtract `$stat['size']` from `$remaining_expanded_bytes` after each admitted entry.
+- **`ArchiveSafety::entry_size_failure( int $uncompressed_size, int $compressed_size, bool $directory, int $max_compression_ratio = self::DEFAULT_MAX_COMPRESSION_RATIO, int $min_ratio_bytes = self::DEFAULT_COMPRESSION_RATIO_MIN_BYTES ): ?string`** checks size and compression ratio alone, with configurable ratio bounds. Throws `InvalidArgumentException` if `$max_compression_ratio < 1` or `$min_ratio_bytes < 0`.
+
+Caller mistakes (negative counts, negative remaining budgets, non-positive artifact limits, or invalid ratio bounds) throw `InvalidArgumentException` instead of returning an archive rejection code.
+
+| Method | Constant | Reason code | When it is returned |
+| --- | --- | --- | --- |
+| `entry_count_failure()` | `ENTRY_COUNT_FAILURES` | `archive_empty` | Entry count is `0`. |
+| `entry_count_failure()` | `ENTRY_COUNT_FAILURES` | `archive_entry_limit` | Entry count exceeds `MAX_ENTRIES` (`10000`). |
+| `entry_policy_failure()` | `ENTRY_POLICY_FAILURES` | `entry_policy_metadata_invalid` | `size`, `comp_size`, or `encryption_method` is missing, not an `int`, or `encryption_method < 0`. |
+| `entry_policy_failure()` | `ENTRY_POLICY_FAILURES` | `entry_encrypted` | `encryption_method` is not `0` (`ZipArchive::EM_NONE`). |
+| `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_size_invalid` | Uncompressed or compressed size is negative. |
+| `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_directory_payload` | `$directory` is `true` and uncompressed size is non-zero. |
+| `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_compression_ratio` | Entry is at or above `$min_ratio_bytes` (and `> 0`) and either compressed size is `0` or uncompressed size exceeds `$max_compression_ratio * $compressed_size`. |
+| `entry_policy_failure()` | `ENTRY_POLICY_FAILURES` | `archive_expanded_limit` | Entry's declared `size` exceeds `$remaining_expanded_bytes`. |
+
+## Detecting path collisions
+
+Pass only normalized entries (the `entry` arrays from `inspect_path()` or `normalize_path()`) to `ArchiveSafety::collision_failure( array $entries ): ?string`.
+
+```php
+use RAN\UpdaterSupport\V1\ArchiveSafety;
+
+$collision = ArchiveSafety::collision_failure(
+	array(
+		array( 'path' => 'example', 'directory' => true ),
+		array( 'path' => 'example/readme.txt', 'directory' => false ),
+		array( 'path' => 'EXAMPLE/README.TXT', 'directory' => false ),
+	)
+); // 'path_duplicate'
+```
+
+`collision_failure()` folds ASCII case (`A`–`Z` to `a`–`z`) and compares all other bytes exactly. Explicit and implicit directories are allowed; duplicate paths and files used as parent directories are rejected.
+
+| Constant | Reason code | When it is returned |
+| --- | --- | --- |
+| `COLLISION_FAILURES` | `path_duplicate` | Two entries normalize to the same ASCII-folded path (regardless of file vs. directory). |
+| `COLLISION_FAILURES` | `file_parent_collision` | A non-directory entry sits at a path that another entry uses as a parent directory (for example, file `a/b` and entry `a/b/c`). |
+
+`collision_failure()` does not report which path collided. If you display a conflicting path in your own diagnostics, take it from your input list and escape and bound it as untrusted publisher text.
+
+## Managing temporary archive files
+
+`TemporaryArchive::with_archive()` scopes a downloaded archive file to one synchronous operation: allocate an empty local file, write the archive in place, verify its identity, size, and SHA-256 digest, hand it to your consumer callback, and remove the file afterward.
+
+```php
+use RAN\UpdaterSupport\V1\TemporaryArchive;
+use RAN\UpdaterSupport\V1\TemporaryArchiveException;
+
+$payload = 'example archive bytes';
+$digest  = hash( 'sha256', $payload );
+
+$result = TemporaryArchive::with_archive(
+	allocate: static fn (): string|false => tempnam( sys_get_temp_dir(), 'ran-' ),
+	acquire: static function ( string $path, int $limit ) use ( $payload ): void {
+		if ( strlen( $payload ) > $limit ) {
+			throw new RuntimeException( 'Download exceeds limit.' );
+		}
+		file_put_contents( $path, $payload );
+	},
+	consume: static function ( string $path, string $sha256, int $bytes ): array {
+		return array(
+			'exists' => is_file( $path ),
+			'sha256' => $sha256,
+			'bytes'  => $bytes,
+		);
+	},
+	maximum_artifact_bytes: 1024 * 1024,
+	expected_sha256: $digest,
+	expected_bytes: strlen( $payload ),
+);
+// $result['exists'] === true, $result['bytes'] === 21, and the temp file is removed on return.
+```
+
+### Signature and callback contract
+
+```php
+TemporaryArchive::with_archive(
+	callable $allocate,
+	callable $acquire,
+	callable $consume,
+	int $maximum_artifact_bytes,
+	?string $expected_sha256 = null,
+	?int $expected_bytes = null
+): mixed
+```
+
+- **`$allocate(): string|false`** creates a fresh, empty regular file in a host-controlled directory (such as `wp_tempnam()` in a WordPress adapter).
+- **`$acquire( string $path, int $maximum_artifact_bytes ): void`** receives the resolved absolute path and writes the archive **in place**, enforcing the byte limit while writing and closing the file before returning. **Do not unlink and recreate `$path`** inside `$acquire`: custody tracks the allocated file's `(dev, ino)` identity, so replacing the file causes `archive_identity_changed`.
+- **`$consume( string $path, string $sha256, int $bytes ): mixed`** receives the resolved absolute path, lowercase 64-character SHA-256 hex digest, and verified byte size. Its return value becomes the return value of `with_archive()`. **Do not store `$path` for later use**—the file is removed before `with_archive()` returns.
+
+### Verification and cleanup guarantees
+
+1. **Caller argument checks.** Throws `InvalidArgumentException` before allocating if `$maximum_artifact_bytes < 1`, `$expected_bytes` is outside `1..$maximum_artifact_bytes`, or `$expected_sha256` is not exactly 64 lowercase hex characters.
+2. **Allocation check.** Verifies `$allocate()` returned a local regular file via `RegularFileStat::read()`, resolves it with `realpath()`, and confirms its size is `0`.
+3. **Post-write verification.** Confirms `(dev, ino)` matches the allocation, size is between `1` and `$maximum_artifact_bytes`, and size equals `$expected_bytes` if supplied.
+4. **Non-blocking single-pass hash.** Opens `$path` with `'rbn'` (`O_NONBLOCK` where supported), verifies `fstat()` regular-file mode, `dev`, `ino`, and `size`, hashes exactly that many bytes with SHA-256, and re-reads `RegularFileStat::read()` to confirm the file did not change during hashing. Compares `$expected_sha256` with `hash_equals()` if supplied.
+5. **Safe cleanup.** The `finally` block removes the file only while it still belongs to this operation: matching `(dev, ino)` when the host reports a non-zero inode, or matching metadata plus SHA-256 (or untouched empty allocation) when the host reports inode `0`. If another file replaced the path, cleanup leaves it alone.
+6. **Primary exceptions are never masked.** A cleanup failure throws `TemporaryArchiveException('cleanup_failed')` only when acquisition, verification, and consumption all succeeded. Even under a warning-to-exception error handler, a cleanup failure never hides an earlier exception from `$acquire` or `$consume`.
+
+### TemporaryArchiveException
+
+`TemporaryArchiveException` extends `RuntimeException`. Its constructor accepts `( string $reason, ?Throwable $previous = null )` and throws `InvalidArgumentException` if `$reason` is not in `TemporaryArchiveException::REASONS`. Call `$e->reason()` for the closed code.
+
+Each reason carries a fixed message that never includes paths, digests, or archive text:
+
+| Reason (`TemporaryArchiveException::REASONS`) | Fixed message | When it is thrown |
+| --- | --- | --- |
+| `allocation_failed` | `A fresh temporary archive file could not be allocated.` | `$allocate()` returned `false`, a non-regular or missing path, an unresolvable path, or a non-empty file. |
+| `archive_identity_changed` | `The temporary archive changed or became unavailable.` | `(dev, ino)`, `fstat()` metadata, or post-hash stat no longer matches the allocated or written file. |
+| `archive_empty` | `The acquired archive file is empty.` | Written file size is `0`. |
+| `archive_size_exceeded` | `The acquired archive exceeds the maximum size.` | Written file size exceeds `$maximum_artifact_bytes`. |
+| `archive_size_mismatch` | `The acquired archive size does not match the expected size.` | Written file size does not equal `$expected_bytes`. |
+| `read_failed` | `The temporary archive could not be read.` | Opening, `fstat()`, or streaming the expected byte count failed. |
+| `digest_mismatch` | `The acquired archive digest does not match the expected digest.` | Computed SHA-256 does not match `$expected_sha256`. |
+| `cleanup_failed` | `The temporary archive could not be removed.` | After a successful operation, the path still exists or could not be verified as owned and unlinked. |
+
+## What guarantees do reason codes provide?
+
+- Every reason code, except the two from `entry_type_failure()`, belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, or `TemporaryArchiveException::REASONS`).
+- Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
+- Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
+- Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.
+- Shared examples for path, entry type, size, and collision rules are in `tests/fixtures/archive-safety.php`.
+
+## Where next
+
+- [Package folders](package-folders.md): validate plugin and theme folder names and repository subdirectories.
+- [Failure text](failure-text.md): screen untrusted text before displaying or logging it.
+- [Reporting failures](failure-reporting.md): rules for maintainers adding or changing reason codes.
+- [Helpers](helpers.md): `RegularFileStat` and other standalone file and version helpers.

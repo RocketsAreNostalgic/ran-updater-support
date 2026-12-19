@@ -8,8 +8,6 @@ Release Please owns version selection, changelog generation, the managed release
 
 `main` is protected by the repository ruleset and terminal `quality` check. Production releases are immutable. `CI` supports input-free `workflow_dispatch` so the shared Profile A contract can qualify the exact bot-created Release Please PR head when GitHub suppresses recursive `pull_request` events from `GITHUB_TOKEN`.
 
-The previous repository-owned publisher, manual lifecycle reconciliation, trusted Release Please classifier, immutable-release acknowledgement variable, special release-merge geometry, and recovery-retirement harness are no longer part of the release architecture.
-
 ## Prepare and publish
 
 1. Merge reviewed changes through the protected pull-request process. Exact `main` CI must succeed.

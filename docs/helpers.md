@@ -1,0 +1,189 @@
+# Helpers
+
+**Updater support technical documentation** · Rockets Are Nostalgic
+
+---
+
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, Git reference syntax, and webhook authority matching.
+
+Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs without WordPress or network access.
+
+| If you need to | Use |
+| --- | --- |
+| Read plugin or theme headers from bytes or a local file | [WordPressHeaders](#wordpressheaders) |
+| Normalize observed PHP or WordPress versions for comparison | [RuntimeVersion](#runtimeversion) |
+| Check a relative WordPress plugin file identifier | [PluginFileIdentifier](#pluginfileidentifier) |
+| Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
+| Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
+| Validate a named Git branch or tag reference | [GitReferenceSyntax](#gitreferencesyntax) |
+| Match a verified webhook delivery against authorized profiles | [WebhookAuthorityMatcher](#webhookauthoritymatcher) |
+
+## WordPressHeaders
+
+Reads WordPress-style header fields from the first 8 KiB (`WordPressHeaders::MAX_BYTES` = `8192`) of plugin PHP or theme CSS bytes.
+
+```php
+use RAN\UpdaterSupport\V1\WordPressHeaders;
+
+$php     = "<?php/**\n * Plugin Name: Example Plugin\n * Version: 1.4.0\n */\n";
+$headers = WordPressHeaders::parse(
+	$php,
+	array(
+		'Name'    => 'Plugin Name',
+		'Version' => 'Version',
+		'RequiresPHP' => 'Requires PHP',
+	)
+);
+// ['Name' => ['Example Plugin'], 'Version' => ['1.4.0']]
+```
+
+| Method | Signature | Returns |
+| --- | --- | --- |
+| `parse()` | `WordPressHeaders::parse( string $contents, array $labels ): array` | `array<string, non-empty-list<string>>` mapping each matched key to its values in file order. |
+| `read()` | `WordPressHeaders::read( string $path, array $labels ): ?array` | Same map as `parse()`, `[]` for a readable file with no matching labels, or `null` if the path is unavailable, non-regular, or unreadable. |
+
+### Rules and limits
+
+- Pass `$labels` as `[result_key => on_disk_label]` (matched case-insensitively).
+- Scans only the first `MAX_BYTES` (8,192 bytes). Handles a leading UTF-8 BOM, `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` openings.
+- Absent labels are omitted from the returned array. Empty header values yield `['']`, `'0'` is kept, and duplicate occurrences stay in file order.
+- Both methods throw `RuntimeException` if the underlying PCRE scan fails, rather than returning partial or empty results.
+- `read()` checks `RegularFileStat::read()` first (rejecting symlinks, directories, and stream wrappers) and reads up to 8 KiB from one local read-only handle.
+- Callers decide which fields are required, how to handle duplicates, what values to admit, and how to verify path containment and package identity before calling `read()`.
+
+## RuntimeVersion
+
+Normalizes observed PHP and WordPress version strings into comparable three-part versions (`MAJOR.MINOR.PATCH` plus a normalized prerelease if present), or returns `null` when unrecognized.
+
+```php
+use RAN\UpdaterSupport\V1\RuntimeVersion;
+
+$php_ubuntu = RuntimeVersion::php( '8.2.0-ubuntu1' );          // '8.2.0'
+$php_debian = RuntimeVersion::php( '8.5.0~alpha4-1' );         // '8.5.0-alpha.4'
+$php_deb_rv = RuntimeVersion::php( '8.2.31-1~deb12u1' );       // '8.2.31'
+$wp_rc      = RuntimeVersion::wordpress( '6.8-RC1' );          // '6.8.0-rc.1'
+$wp_beta    = RuntimeVersion::wordpress( '6.8-beta2-59789-src' ); // '6.8.0-beta.2'
+$wp_src     = RuntimeVersion::wordpress( '6.8-src' );          // '6.8.0-src'
+```
+
+| Method | Signature | Normalization rules |
+| --- | --- | --- |
+| `php()` | `RuntimeVersion::php( string $value ): ?string` | Accepts 2- or 3-part core (no leading zeros), optional upstream stage (`dev`, `alpha`, `beta`, `rc`) with optional serial (defaults to `0`), and optional downstream build suffix (`-` or `+`, stripped). A `~` directly after the core requires a recognized upstream stage; a `~` inside a package revision (such as `-1~deb12u1`) is stripped with the revision. |
+| `wordpress()` | `RuntimeVersion::wordpress( string $value ): ?string` | Accepts 2- or 3-part core, optional `-alpha`, `-beta`, or `-rc` with optional serial (defaults to `0`), optional numeric build revision (dropped), and optional `-src` suffix (dropped on prereleases). A standalone `-src` is retained as `MAJOR.MINOR.PATCH-src`. |
+
+Inputs or formatted outputs longer than 100 bytes return `null`.
+
+**Compare three-part cores on both sides with `version_compare()`.** PHP's `version_compare( '6.8.0-rc.1', '6.8' )` returns `1` (treating `6.8.0-rc.1` as *newer* than `6.8`), whereas `version_compare( '6.8.0-rc.1', '6.8.0' )` correctly returns `-1`. Normalize two-part minimums like `6.8` to `6.8.0` before comparing. Callers still validate requirement headers and choose their own comparison policy.
+
+## PluginFileIdentifier
+
+Checks whether a relative WordPress plugin file path uses safe canonical spelling.
+
+```php
+use RAN\UpdaterSupport\V1\PluginFileIdentifier;
+
+PluginFileIdentifier::is_valid( 'main.php' );              // true
+PluginFileIdentifier::is_valid( 'package/src/main.PHP' );  // true
+PluginFileIdentifier::is_valid( '../evil.php' );           // false
+PluginFileIdentifier::is_valid( 'con.php' );               // false
+```
+
+| Constant / Method | Value / Signature | Contract |
+| --- | --- | --- |
+| `MAX_PATH_BYTES` | `4096` | Maximum identifier length in bytes. |
+| `MAX_COMPONENT_BYTES` | `255` | Maximum length of each `/`-separated segment in bytes. |
+| `is_valid()` | `PluginFileIdentifier::is_valid( string $value ): bool` | Non-empty, ends in `.php` (case-insensitive), every `/`-separated segment starts with an ASCII letter or digit and contains only `[A-Za-z0-9._-]`, no trailing dot, and no Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without a dot extension, ASCII case-insensitive). |
+
+Filename case and directory depth are preserved. Callers still enforce depth limits, containment inside the plugins directory, and exact filename equality.
+
+## RegularFileStat
+
+Reads a fresh native `lstat()` metadata snapshot for a local regular file without following a final-component symlink.
+
+```php
+use RAN\UpdaterSupport\V1\RegularFileStat;
+
+$stat = RegularFileStat::read( '/path/to/local/file.zip' );
+// null if missing, non-regular, symlink, or stream-wrapper URI;
+// otherwise ['dev', 'ino', 'mode', 'nlink', 'uid', 'gid', 'size', 'mtime', 'ctime']
+```
+
+`RegularFileStat::read( string $path ): ?array` clears PHP's stat cache for `$path` before calling `lstat()`. It returns `null` for:
+
+- empty strings or paths containing a NUL byte (`"\0"`),
+- stream-wrapper URIs (`scheme://` with 2+ scheme characters, or case-insensitive `data:`),
+- missing entries, directories, FIFOs, sockets, devices, or final-component symlinks.
+
+When `$path` is a local regular file, it returns an array of integers with the keys `dev`, `ino`, `mode` (raw mode including file type and special bits), `nlink`, `uid`, `gid`, `size`, `mtime`, and `ctime`. Callers own ancestor symlink/containment checks, permissions, link counts, digest checks, repeat observations, and cleanup.
+
+## TargetWorkingCopy
+
+Checks whether a local target folder directly contains a version-control working-copy marker.
+
+```php
+use RAN\UpdaterSupport\V1\TargetWorkingCopy;
+
+$is_vcs = TargetWorkingCopy::is_working_copy( '/path/to/installed/plugin' ); // bool
+```
+
+`TargetWorkingCopy::is_working_copy( string $folder ): bool` checks directly inside `$folder` for `.git`, `.svn`, `.hg`, or `.bzr` (files, directories, or symlinks, including dangling links). It returns `false` before calling the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`). It does not walk ancestor directories.
+
+## GitReferenceSyntax
+
+Validates a named Git branch or tag reference against Git's [ref-format rules](https://git-scm.com/docs/git-check-ref-format) plus product bounds.
+
+```php
+use RAN\UpdaterSupport\V1\GitReferenceSyntax;
+
+GitReferenceSyntax::is_valid_named_reference( 'release/v1.2.3' ); // true
+GitReferenceSyntax::is_valid_named_reference( 'main.lock' );      // false
+GitReferenceSyntax::is_valid_named_reference( '-main' );          // false
+```
+
+`GitReferenceSyntax::is_valid_named_reference( string $reference ): bool` enforces:
+
+- non-empty, no leading or trailing whitespace, and at most `GitReferenceSyntax::MAX_REFERENCE_BYTES` (`255` bytes),
+- not `@`,
+- no leading `-` or `/`, no trailing `/` or `.`,
+- no `..`, `@{`, or `//`,
+- no ASCII control bytes (`0x00`–`0x1F`, `0x7F`), space (`0x20`), or `~ ^ : ? * [ \ %`,
+- no `/`-separated segment that is empty, starts with `.`, or ends with `.lock` (ASCII case-insensitive).
+
+Any other bytes are accepted within the 255-byte limit. It doesn't check that they're valid UTF-8, or refuse non-ASCII control characters.
+
+## WebhookAuthorityMatcher
+
+Matches a verified webhook delivery's repository authority ID and repository locator against non-secret authorized profile rows, or compares two repository locators.
+
+**Verify provider identity and webhook signatures before calling this class.** `WebhookAuthorityMatcher` checks authorization scope only—it does not verify HMAC signatures, secrets, or provider identity. Pass only non-secret canonical profile metadata (`scope`, `target`, `authority_id`).
+
+```php
+use RAN\UpdaterSupport\V1\WebhookAuthorityMatcher;
+
+$profiles = array(
+	array(
+		'scope'        => 'owner',
+		'target'       => 'acme',
+		'authority_id' => '',
+	),
+	array(
+		'scope'        => 'repository',
+		'target'       => 'acme/plugin',
+		'authority_id' => 'repo-authority-123',
+	),
+);
+
+$authorized   = WebhookAuthorityMatcher::matches_authorized_profiles( $profiles, 'repo-authority-123', 'acme/plugin' ); // true
+$same_locator = WebhookAuthorityMatcher::repository_target_matches( '/Acme/Plugin/', 'acme/plugin' );                   // true
+```
+
+| Method | Signature | Rules |
+| --- | --- | --- |
+| `matches_authorized_profiles()` | `WebhookAuthorityMatcher::matches_authorized_profiles( array $profiles, string $repository_authority_id, string $repository ): bool` | Fails closed (`false`) if `$repository_authority_id` is empty, even for `owner`-scoped profiles. Skips malformed rows or rows missing string `scope`, `target`, or `authority_id` keys. For `scope` `'owner'` (trimmed, case-insensitive), trims whitespace and `/` from `target`, lowercases ASCII, and compares non-empty `target` to the lowercased owner segment of `$repository` (after trimming `/` from `$repository`). For `scope` `'repository'`, compares non-empty `authority_id` against `$repository_authority_id` with `hash_equals()` (ignoring `target`, so renames still match). Unknown scopes are ignored. |
+| `repository_target_matches()` | `WebhookAuthorityMatcher::repository_target_matches( string $target, string $repository_locator ): bool` | Trims leading and trailing `/` (not whitespace) from both strings and compares ASCII case-insensitively with `strcasecmp()`. |
+
+## Where next
+
+- [Archives](archives.md): `ArchiveSafety` and `TemporaryArchive` for ZIP validation and custody.
+- [Package folders](package-folders.md): `PackageDirectory` and `RepositoryRelativePath`.
+- [Failure text](failure-text.md): screen failure messages before displaying or logging them.
