@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0-beta.17](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.16...v1.0.0-beta.17) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **package:** rename to rocketsarenostalgic/updater-support ([#105](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/105))
+
+### Features
+
+* **package:** rename to rocketsarenostalgic/updater-support ([#105](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/105)) ([1aec8e4](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/1aec8e43e65dedcd0aa2690f108fcc19de3aab6d))
+
 ## [1.0.0-beta.16](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.15...v1.0.0-beta.16) (2026-12-17)
 
 
