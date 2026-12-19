@@ -1,8 +1,22 @@
 {
-  "name": "ran/updater-support",
+  "name": "rocketsarenostalgic/updater-support",
   "description": "Shared contracts and utilities for RAN updater packages.",
   "type": "library",
   "license": "GPL-2.0-or-later",
+  "homepage": "https://github.com/RocketsAreNostalgic/ran-updater-support",
+  "keywords": [
+    "php",
+    "wordpress",
+    "updater",
+    "archive-safety",
+    "security"
+  ],
+  "authors": [
+    {
+      "name": "Rockets Are Nostalgic",
+      "homepage": "https://github.com/RocketsAreNostalgic"
+    }
+  ],
   "repositories": [
     {
       "type": "vcs",
