@@ -32,7 +32,7 @@ final class GitReferenceSyntax {
 			|| str_contains( $reference, '//' )
 			|| 1 !== preg_match( '//u', $reference )
 			|| 0 !== preg_match( '/[\x00-\x20\x7F~^:?*\[\\\\%]/', $reference )
-			|| 0 !== preg_match( '/[\p{Cc}\p{Cf}]/u', $reference )
+			|| 0 !== preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $reference )
 		) {
 			return false;
 		}

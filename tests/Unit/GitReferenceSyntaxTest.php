@@ -100,6 +100,8 @@ final class GitReferenceSyntaxTest extends TestCase {
 			'zero-width joiner format char'        => array( "main\u{200D}branch" ),
 			'byte order mark format char'          => array( "\u{FEFF}main" ),
 			'unicode C1 control char (NEL)'        => array( "main\u{0085}branch" ),
+			'unicode line separator'               => array( "main\u{2028}branch" ),
+			'unicode paragraph separator'          => array( "main\u{2029}branch" ),
 		);
 	}
 

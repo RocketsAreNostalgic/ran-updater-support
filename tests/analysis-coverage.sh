@@ -4,9 +4,12 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 php "$root/tests/analysis-coverage.php"
 php "$root/tests/analysis-coverage.php" "$root" --maintained
 fixture="$(mktemp -d)"
+completed=0
 cleanup() {
     local rc=$?
     rm -rf "$fixture"
+    # Bash 3.2 reports status 0 inside an EXIT trap after a set -u abort.
+    if [[ $rc -eq 0 && $completed -ne 1 ]]; then rc=1; fi
     exit "$rc"
 }
 trap cleanup EXIT
@@ -237,3 +240,4 @@ for mode in production maintained; do
     done
 done
 echo 'PASS ordinary inline and STDIN PHP fail closed in shell and Node drivers.'
+completed=1
