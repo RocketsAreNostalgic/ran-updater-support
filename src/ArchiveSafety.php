@@ -192,23 +192,6 @@ final class ArchiveSafety {
 	}
 
 	/**
-	 * Legacy two-code entry check. Consumers compare against exactly these
-	 * codes, so no other non-null value may ever be returned here.
-	 *
-	 * Prefer entry_type_reason() for closed five-cause ENTRY_TYPE_REASONS reporting.
-	 */
-	public static function entry_type_failure( ?int $origin_os, ?int $attributes, bool $directory ): ?string {
-		$reason = self::entry_type_reason( $origin_os, $attributes, $directory );
-		if ( null === $reason ) {
-			return null;
-		}
-
-		return in_array( $reason, array( 'entry_metadata_unavailable', 'entry_type_mismatch' ), true )
-			? 'entry_metadata_invalid'
-			: 'entry_type_unsupported';
-	}
-
-	/**
 	 * Say why an entry's type metadata is rejected, or null when it is admitted.
 	 *
 	 * The result is one of ENTRY_TYPE_REASONS and never contains archive text.
