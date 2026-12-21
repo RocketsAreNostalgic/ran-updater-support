@@ -378,15 +378,19 @@ if ( array_keys( $reasons['repository_paths'] ) !== InvalidRepositoryPathExcepti
 	$fail( 'repository path reason vocabulary and fixtures differ' );
 }
 
-// Legacy RepositoryRelativePath::normalize, frozen as the accept/reject reference.
+// Reference RepositoryRelativePath::normalize, mirroring unified segment and Unicode safety rules.
 $legacy_repository_path = static function ( string $value ): ?string {
 	$drive   = '/^[A-Za-z]:/';
 	$control = '/[\x00-\x1F\x7F]/';
 	if ( 1 === preg_match( $control, $value ) ) {
 		return null;
 	}
+	$unicode_control = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $value );
+	if ( 1 === $unicode_control || false === $unicode_control ) {
+		return null;
+	}
 	$value = trim( $value );
-	if ( '' === $value || str_starts_with( $value, '/' ) || str_contains( $value, '\\' ) || 1 === preg_match( $drive, $value ) ) {
+	if ( '' === $value || str_starts_with( $value, '/' ) || str_contains( $value, '\\' ) || 1 === preg_match( $drive, $value ) || 1 === preg_match( '/[:<>"|?*]/', $value ) ) {
 		return null;
 	}
 	if ( str_ends_with( $value, '/' ) ) {
@@ -394,7 +398,11 @@ $legacy_repository_path = static function ( string $value ): ?string {
 	}
 	$segments = explode( '/', $value );
 	foreach ( $segments as $index => $segment ) {
-		if ( '' === $segment || '.' === $segment || '..' === $segment ) {
+		if (
+			'' === $segment || '.' === $segment || '..' === $segment
+			|| str_ends_with( $segment, '.' ) || str_ends_with( $segment, ' ' )
+			|| 1 === preg_match( '/\A(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\.|\z)/iu', $segment )
+		) {
 			return null;
 		}
 		$decoded = $segment;
@@ -405,10 +413,13 @@ $legacy_repository_path = static function ( string $value ): ?string {
 				$done = true;
 				break;
 			}
-			$decoded = $next;
+			$decoded         = $next;
+			$decoded_unicode = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $decoded );
 			if (
 				'.' === $decoded || '..' === $decoded || str_contains( $decoded, '/' ) || str_contains( $decoded, '\\' )
-				|| ( 0 === $index && 1 === preg_match( $drive, $decoded ) ) || 1 === preg_match( $control, $decoded )
+				|| ( 0 === $index && 1 === preg_match( $drive, $decoded ) )
+				|| 1 === preg_match( $control, $decoded )
+				|| 1 === $decoded_unicode || false === $decoded_unicode
 			) {
 				return null;
 			}
@@ -444,6 +455,9 @@ $repository_tokens      = array(
 	'C:',
 	'c%3A',
 	'\\',
+	'con.txt',
+	'a:b',
+	"\u{202E}",
 	"\0",
 	"\t",
 	"\n",
@@ -564,11 +578,12 @@ foreach (
 		ArchiveSafety::ENTRY_SIZE_FAILURES,
 		ArchiveSafety::ENTRY_POLICY_FAILURES,
 		ArchiveSafety::COLLISION_FAILURES,
+		ArchiveSafety::COLLISION_KEY_FAILURES,
 		InvalidRepositoryPathException::REASONS,
 		TemporaryArchiveException::REASONS
 	) as $identifier
 ) {
-	if ( 1 !== preg_match( '/\A[a-z]+(?:_[a-z]+)+\z/', $identifier ) ) {
+	if ( 1 !== preg_match( '/\A[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)+\z/', $identifier ) ) {
 		$fail( 'reason identifier is not a fixed lowercase snake_case word list' );
 	}
 }

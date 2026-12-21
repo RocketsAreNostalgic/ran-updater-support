@@ -25,7 +25,7 @@ final class WordPressHeadersTest extends TestCase {
 	public static bool $fail_read = false;
 
 	public function test_plugin_php_retains_every_occurrence(): void {
-		$source = "\xef\xbb\xbf<?PHP /** plugin name: Démo\r\n"
+		$source = "<?PHP /** plugin name: Démo\r\n"
 			. " * Version:0\r"
 			. " * version: 0\n"
 			. " * VERSION: 1.2.0 \t\r\n"
@@ -62,7 +62,7 @@ final class WordPressHeadersTest extends TestCase {
 				'Custom label (R&D)?' => array( 'one', '' ),
 			),
 			WordPressHeaders::parse(
-				"\xef\xbb\xbf/* Theme Name:0\n * Template: parent */\n"
+				"/* Theme Name:0\n * Template: parent */\n"
 				. "# Description: \xff\0 ?> trailing text\n"
 				. "// Custom label (R&D)?: one\n"
 				. "@ Custom label (R&D)?:\n"
@@ -85,6 +85,41 @@ final class WordPressHeadersTest extends TestCase {
 			WordPressHeaders::parse(
 				"<?php/** Plugin Name: Compact */\nPlugin Name: Standard",
 				array( 'Name' => 'Plugin Name' )
+			)
+		);
+	}
+
+	public function test_rejects_bare_short_open_tag_and_does_not_strip_line_one_bom(): void {
+		$labels = array(
+			'Name'    => 'Plugin Name',
+			'Version' => 'Version',
+		);
+
+		// WordPress Core get_file_data() matches only `<?php` (case-insensitive), never bare `<?`.
+		self::assertSame(
+			array( 'Version' => array( '1.0.0' ) ),
+			WordPressHeaders::parse(
+				"<? /** Plugin Name: Short Tag */\n * Version: 1.0.0\n",
+				$labels
+			)
+		);
+
+		// WordPress Core get_file_data() does not strip a leading UTF-8 BOM, so line-1 headers do not match.
+		self::assertSame(
+			array( 'Version' => array( '1.0.0' ) ),
+			WordPressHeaders::parse(
+				"\xef\xbb\xbf<?php /* Plugin Name: BOM First Line */\n * Version: 1.0.0\n",
+				$labels
+			)
+		);
+		self::assertSame(
+			array( 'Version' => array( '1.0.0' ) ),
+			WordPressHeaders::parse(
+				"\xef\xbb\xbf/* Theme Name: BOM CSS */\n * Version: 1.0.0\n",
+				array(
+					'Name'    => 'Theme Name',
+					'Version' => 'Version',
+				)
 			)
 		);
 	}

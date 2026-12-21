@@ -198,6 +198,10 @@ $collision = ArchiveSafety::collision_failure(
 
 `collision_failure()` does not report which path collided. If you display a conflicting path in your own diagnostics, take it from your input list and escape and bound it as untrusted publisher text.
 
+### Unicode collision keys
+
+When admitting UTF-8 paths (`allow_utf8: true`), use `ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` to fold paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable.
+
 ## Managing temporary archive files
 
 `TemporaryArchive::with_archive()` scopes a downloaded archive file to one synchronous operation: allocate an empty local file, write the archive in place, verify its identity, size, and SHA-256 digest, hand it to your consumer callback, and remove the file afterward.

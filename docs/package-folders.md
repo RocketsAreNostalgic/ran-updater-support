@@ -136,7 +136,8 @@ The message never contains the input path. Construct it with `new InvalidReposit
 | Reason code | When it is thrown |
 | --- | --- |
 | `path_too_long` | Raw input exceeds `MAX_PATH_BYTES` (4,096 bytes), before trimming. |
-| `path_control_character` | Raw input contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`), before trimming. |
+| `path_control_character` | Raw input contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`) or a Unicode control, format, line separator, or paragraph separator (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), before trimming. |
+| `path_unsafe_character` | Input contains malformed UTF-8 or any of `: < > " \| ? *` (after drive-letter checks). |
 | `path_empty` | Input is empty after trimming spaces. |
 | `path_absolute` | Trimmed path starts with `/`. |
 | `path_backslash` | Path contains `\`. |
@@ -144,9 +145,11 @@ The message never contains the input path. Construct it with `new InvalidReposit
 | `path_empty_component` | Path contains `//`, or has more than one trailing `/` (such as `a//`). |
 | `path_dot_segment` | Any segment is `.` or `..`. |
 | `component_too_long` | Any segment exceeds `MAX_COMPONENT_BYTES` (255 bytes). |
+| `component_trailing_dot_or_space` | Any segment ends with `.` or an ASCII space (`' '`). |
+| `component_reserved_name` | Any segment matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, or superscript `¹`/`²`/`³`), with or without a dot extension. |
 | `path_encoded_traversal` | After one or more `rawurldecode()` passes, a segment equals `.` or `..`, or contains `/` or `\`. |
 | `path_encoded_drive_letter` | After one or more `rawurldecode()` passes, the **first** segment starts with an ASCII drive letter and colon. |
-| `path_encoded_control_character` | After one or more `rawurldecode()` passes, a segment contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`). |
+| `path_encoded_control_character` | After one or more `rawurldecode()` passes, a segment contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`) or Unicode control/format/separator character. |
 | `path_decode_limit` | A segment still changes under `rawurldecode()` after 8 decode passes. |
 
 Treat any unrecognized future reason code as a generic rejection.
