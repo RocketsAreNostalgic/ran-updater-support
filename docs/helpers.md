@@ -4,7 +4,7 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, Git reference syntax, webhook authority matching, and HTTP transfer policy.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, and HTTP transfer policy.
 
 Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs without WordPress or network access.
 
@@ -15,8 +15,6 @@ Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs wit
 | Check a relative WordPress plugin file identifier | [PluginFileIdentifier](#pluginfileidentifier) |
 | Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
 | Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
-| Validate a named Git branch or tag reference | [GitReferenceSyntax](#gitreferencesyntax) |
-| Match a verified webhook delivery against authorized profiles | [WebhookAuthorityMatcher](#webhookauthoritymatcher) |
 | Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
 
 ## WordPressHeaders
@@ -128,61 +126,6 @@ $is_vcs = TargetWorkingCopy::is_working_copy( '/path/to/installed/plugin' ); // 
 ```
 
 `TargetWorkingCopy::is_working_copy( string $folder ): bool` checks directly inside `$folder` for `.git`, `.svn`, `.hg`, or `.bzr` (files, directories, or symlinks, including dangling links). It returns `false` before calling the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`). It does not walk ancestor directories.
-
-## GitReferenceSyntax
-
-Validates a named Git branch or tag reference against Git's [ref-format rules](https://git-scm.com/docs/git-check-ref-format) plus product bounds.
-
-```php
-use RAN\UpdaterSupport\V1\GitReferenceSyntax;
-
-GitReferenceSyntax::is_valid_named_reference( 'release/v1.2.3' ); // true
-GitReferenceSyntax::is_valid_named_reference( 'main.lock' );      // false
-GitReferenceSyntax::is_valid_named_reference( '-main' );          // false
-```
-
-`GitReferenceSyntax::is_valid_named_reference( string $reference ): bool` enforces:
-
-- non-empty, no leading or trailing whitespace, and at most `GitReferenceSyntax::MAX_REFERENCE_BYTES` (`255` bytes),
-- not `@`,
-- no leading `-` or `/`, no trailing `/` or `.`,
-- no `..`, `@{`, or `//`,
-- no ASCII control bytes (`0x00`–`0x1F`, `0x7F`), space (`0x20`), or `~ ^ : ? * [ \ %`,
-- no `/`-separated segment that is empty, starts with `.`, or ends with `.lock` (ASCII case-insensitive),
-- valid UTF-8 with no Unicode control, format, or line/paragraph separator characters (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), matching `ArchiveSafety::path_failure()`.
-
-Valid non-ASCII UTF-8 branch names (for example `feature/café` or `release/日本語-1.0`) are accepted within the 255-byte limit. Sequences that include invisible format characters (such as bidi overrides or ZWJ-joined emoji like `feat/👩‍💻`) are rejected by `\p{Cf}`.
-
-## WebhookAuthorityMatcher
-
-Matches a verified webhook delivery's repository authority ID and repository locator against non-secret authorized profile rows, or compares two repository locators.
-
-**Verify provider identity and webhook signatures before calling this class.** `WebhookAuthorityMatcher` checks authorization scope only—it does not verify HMAC signatures, secrets, or provider identity. Pass only non-secret canonical profile metadata (`scope`, `target`, `authority_id`).
-
-```php
-use RAN\UpdaterSupport\V1\WebhookAuthorityMatcher;
-
-$profiles = array(
-	array(
-		'scope'        => 'owner',
-		'target'       => 'acme',
-		'authority_id' => '',
-	),
-	array(
-		'scope'        => 'repository',
-		'target'       => 'acme/plugin',
-		'authority_id' => 'repo-authority-123',
-	),
-);
-
-$authorized   = WebhookAuthorityMatcher::matches_authorized_profiles( $profiles, 'repo-authority-123', 'acme/plugin' ); // true
-$same_locator = WebhookAuthorityMatcher::repository_target_matches( '/Acme/Plugin/', 'acme/plugin' );                   // true
-```
-
-| Method | Signature | Rules |
-| --- | --- | --- |
-| `matches_authorized_profiles()` | `WebhookAuthorityMatcher::matches_authorized_profiles( array $profiles, string $repository_authority_id, string $repository ): bool` | Fails closed (`false`) if `$repository_authority_id` is empty, even for `owner`-scoped profiles. Skips malformed rows or rows missing string `scope`, `target`, or `authority_id` keys. For `scope` `'owner'` (trimmed, case-insensitive), trims whitespace and `/` from `target`, lowercases ASCII, and compares non-empty `target` to the lowercased owner segment of `$repository` (after trimming `/` from `$repository`). For `scope` `'repository'`, compares non-empty `authority_id` against `$repository_authority_id` with `hash_equals()` (ignoring `target`, so renames still match). Unknown scopes are ignored. |
-| `repository_target_matches()` | `WebhookAuthorityMatcher::repository_target_matches( string $target, string $repository_locator ): bool` | Trims leading and trailing `/` (not whitespace) from both strings and compares ASCII case-insensitively with `strcasecmp()`. |
 
 ## HttpTransferPolicy
 

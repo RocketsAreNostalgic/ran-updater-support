@@ -24,10 +24,6 @@ return array(
 			'sha256' => 'd4b2e1d0e1a65398aa3272e57eb0ccc74bb4c698976172f3cc8d4732a2c74547',
 			'bytes'  => 17392,
 		),
-		'GitReferenceSyntax.php'             => array(
-			'sha256' => 'd465db66a10e2dde2925a3164b89b6da2ba5a22962c8dde1fea12cc3dd7a8adf',
-			'bytes'  => 1491,
-		),
 		'HttpTransferPolicy.php'             => array(
 			'sha256' => 'f618f85e61f8acf766d267d4027b51f21b0aee1e31f9cfcfc1b06c860d00c0fe',
 			'bytes'  => 13591,
@@ -67,10 +63,6 @@ return array(
 		'TemporaryArchiveException.php'      => array(
 			'sha256' => 'e1bfde7124bf492dbef10f1aa678b1798820e99f454b5ea98b5bdd838316e6bb',
 			'bytes'  => 2304,
-		),
-		'WebhookAuthorityMatcher.php'        => array(
-			'sha256' => 'e4043342902a344242a2eaff887ed32de21e7865bddd2fb6619aca6dc92456f1',
-			'bytes'  => 2217,
 		),
 		'WordPressHeaders.php'               => array(
 			'sha256' => 'c302a02230179e2dd60a06a9230702c9c6926fffad1ff9552037fce8139c88a7',
