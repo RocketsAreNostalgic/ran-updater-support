@@ -216,33 +216,15 @@ $wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
 
 All URL, redirect location, and header parameters are annotated with `#[\SensitiveParameter]`. Callers remain responsible for transport execution, DNS/SSRF network enforcement, redirect hop-count limits, and response-size caps.
 
-## Consumer matrix and pre-1.0 boundary
+## Copying helpers into your own namespace
 
-Verified across current `main` of `ran-booster`, `ran-wp-release-updater` (inlined via `src/Dependency/`), `ran-wp-branch-updater`, `ran-booster-github`, and `ran-booster-bitbucket`:
+If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` lists the SHA-256 and the size in bytes of every PHP file in `src/`.
 
-| Class | Active consumers (`main`) | Pre-1.0 boundary status |
-| --- | --- | --- |
-| `ArchiveSafety` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `FailureText` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `PackageDirectory` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `PluginFileIdentifier` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `TargetWorkingCopy` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `WordPressHeaders` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `RegularFileStat` | `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `RuntimeVersion` | `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `RepositoryRelativePath` | `ran-wp-release-updater`, `ran-wp-branch-updater`, `ran-booster-github` | Core shared kernel |
-| `InvalidRepositoryPathException` | `ran-wp-release-updater` (direct); also thrown by `RepositoryRelativePath` and wrapped by `PackageDirectory` in `ran-booster`, `ran-wp-branch-updater`, and `ran-booster-github` | Core shared kernel |
-| `TemporaryArchive` | `ran-booster` (`ExtensionInstaller`) | Active Booster consumer; retained |
-| `TemporaryArchiveException` | `ran-booster` (`ExtensionInstaller`, `BranchArchiveTransfer`) | Active Booster consumer; retained |
-| `HttpTransferPolicy` | Slated for `ran-wp-release-updater` and `ran-wp-branch-updater` after `1.0.0-beta.19` | Shared HTTP policy primitive |
-| `GitReferenceSyntax` | 0 callers on `main` (`ran-booster` and providers still import `RAN\RepositoryProvider\GitReferenceSyntax`) | Pre-1.0 disposition pending: wire Booster Core/providers or retire before `1.0.0` |
-| `WebhookAuthorityMatcher` | 0 callers on `main` | Pre-1.0 disposition pending: wire providers or retire before `1.0.0` |
+1. Check each file in the installed package's `src/` against the manifest.
+2. In each file, replace `RAN\UpdaterSupport\V1` with your own namespace. It appears exactly once.
+3. Compare the result with your copy, byte for byte.
 
-## Downstream source-sync manifest
-
-The exported fixture `tests/fixtures/source-manifest.php` records the canonical namespace (`RAN\UpdaterSupport\V1`) and the sorted SHA-256 digest and byte size of every canonical `src/*.php` file, and CI enforces that every `src/*.php` file uses LF line endings and declares the canonical namespace string exactly once so namespace rewriting stays deterministic.
-
-Because rewriting the namespace changes a file's SHA-256 digest and byte count, consumers that inline copies under a private namespace (such as `ran-wp-release-updater`'s `src/Dependency/` tree) verify parity with their installed/pinned tag by hashing the canonical `vendor/.../src/*.php` source against `tests/fixtures/source-manifest.php` before rewriting (or reversing the single-namespace declaration before hashing) and comparing the rewritten output byte-for-byte. This proves exact parity with the installed package tag; it does not check whether a newer upstream tag has been released.
+This shows that your copy matches the version you installed. It doesn't tell you whether there's a newer one.
 
 ## Where next
 

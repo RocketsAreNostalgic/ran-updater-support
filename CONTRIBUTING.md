@@ -80,6 +80,8 @@ three, so:
 - **Keep the public namespace,** `RAN\UpdaterSupport\V1`. Booster and the
   branch updater load classes by that name, and the release updater looks for it when it
   copies files from here.
+- If you change, add, remove, or rename a PHP file in `src/`, update its entry in
+  `tests/fixtures/source-manifest.php`. The unit tests fail until the SHA-256 and size match.
 
 These rules are the same in every RAN Booster package:
 
