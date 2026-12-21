@@ -106,8 +106,8 @@ final class HttpTransferPolicy {
 	 * Resolve and validate one HTTP redirect hop against explicit origin allowlists.
 	 *
 	 * Fails closed (`null`) on empty/invalid allowlists, unsafe URLs, or disallowed origins.
-	 * Auth stripping is monotonic: once stripped, or when `$credential_origins` is empty or
-	 * does not contain the target origin, `strip_auth` is true.
+	 * Auth stripping is monotonic: once stripped, when `$credential_origins` is empty, or when
+	 * either the current or target origin is outside `$credential_origins`, `strip_auth` is true.
 	 *
 	 * @param array<mixed> $allowed_redirect_origins Non-empty list of allowed HTTPS redirect origins.
 	 * @param array<mixed> $credential_origins       Optional HTTPS origins permitted to retain auth headers.

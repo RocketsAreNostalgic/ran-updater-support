@@ -193,6 +193,13 @@ final class HttpTransferPolicyTest extends TestCase {
 		);
 		self::assertSame( 'https://api.github.com/b/c', $abs_dots['url'] ?? null );
 
+		$proto_dots = HttpTransferPolicy::resolve_redirect(
+			'https://api.github.com/a',
+			'//objects.githubusercontent.com/x/../y/./z.zip?sig=1',
+			$allowed
+		);
+		self::assertSame( 'https://objects.githubusercontent.com/y/z.zip?sig=1', $proto_dots['url'] ?? null );
+
 		// Omitted credential origins fail closed to strip_auth = true even on same origin.
 		$default_strip = HttpTransferPolicy::resolve_redirect(
 			'https://api.github.com/a/b/c.zip',
