@@ -4,7 +4,7 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, Git reference syntax, and webhook authority matching.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, Git reference syntax, webhook authority matching, and HTTP transfer policy.
 
 Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs without WordPress or network access.
 
@@ -17,6 +17,7 @@ Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs wit
 | Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
 | Validate a named Git branch or tag reference | [GitReferenceSyntax](#gitreferencesyntax) |
 | Match a verified webhook delivery against authorized profiles | [WebhookAuthorityMatcher](#webhookauthoritymatcher) |
+| Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
 
 ## WordPressHeaders
 
@@ -182,6 +183,38 @@ $same_locator = WebhookAuthorityMatcher::repository_target_matches( '/Acme/Plugi
 | --- | --- | --- |
 | `matches_authorized_profiles()` | `WebhookAuthorityMatcher::matches_authorized_profiles( array $profiles, string $repository_authority_id, string $repository ): bool` | Fails closed (`false`) if `$repository_authority_id` is empty, even for `owner`-scoped profiles. Skips malformed rows or rows missing string `scope`, `target`, or `authority_id` keys. For `scope` `'owner'` (trimmed, case-insensitive), trims whitespace and `/` from `target`, lowercases ASCII, and compares non-empty `target` to the lowercased owner segment of `$repository` (after trimming `/` from `$repository`). For `scope` `'repository'`, compares non-empty `authority_id` against `$repository_authority_id` with `hash_equals()` (ignoring `target`, so renames still match). Unknown scopes are ignored. |
 | `repository_target_matches()` | `WebhookAuthorityMatcher::repository_target_matches( string $target, string $repository_locator ): bool` | Trims leading and trailing `/` (not whitespace) from both strings and compares ASCII case-insensitively with `strcasecmp()`. |
+
+## HttpTransferPolicy
+
+Pure-PHP policy helpers for HTTPS origin allowlisting, credential-header stripping, fail-closed redirect resolution, and bounded retry/rate-limit delay parsing.
+
+```php
+use RAN\UpdaterSupport\V1\HttpTransferPolicy;
+
+$origin   = HttpTransferPolicy::normalize_origin( 'https://API.GitHub.COM:443' ); // 'https://api.github.com'
+$headers  = HttpTransferPolicy::strip_auth_headers( array( 'Authorization' => 'Bearer ...', 'Accept' => 'application/json' ) );
+$redirect = HttpTransferPolicy::resolve_redirect(
+	'https://api.github.com/repos/acme/plugin/zipball/v1',
+	'https://objects.githubusercontent.com/archive.zip',
+	array( 'https://api.github.com', 'https://objects.githubusercontent.com' ),
+	array( 'https://api.github.com' )
+);
+// ['url' => 'https://objects.githubusercontent.com/archive.zip', 'origin' => 'https://objects.githubusercontent.com', 'strip_auth' => true]
+$wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
+```
+
+| Method | Signature | Contract |
+| --- | --- | --- |
+| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, invalid/empty ports, and (by default) IP literals and single-label hosts. |
+| `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins, failing closed (`null`) if empty or if any entry is invalid. |
+| `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` has a valid HTTPS origin present in the non-empty allowlist. |
+| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Proxy-Authorization`, `Cookie`, and any extra header names. Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
+| `is_redirect_status()` | `HttpTransferPolicy::is_redirect_status( int $status ): bool` | Matches `301`, `302`, `303`, `307`, and `308`. |
+| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist. Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty, or when either the current or target origin is outside `$credential_origins`. |
+| `parse_retry_after()` | `HttpTransferPolicy::parse_retry_after( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative integer delta-seconds or exact RFC 7231 IMF-fixdate HTTP-dates, clamped to `[0, $max_seconds]`. |
+| `parse_rate_limit_reset()` | `HttpTransferPolicy::parse_rate_limit_reset( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative Unix epoch timestamps into a delay clamped to `[0, $max_seconds]`. |
+
+All URL, redirect location, and header parameters are annotated with `#[\SensitiveParameter]`. Callers remain responsible for transport execution, DNS/SSRF network enforcement, redirect hop-count limits, and response-size caps.
 
 ## Where next
 
