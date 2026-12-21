@@ -69,11 +69,12 @@ final class HttpTransferPolicy {
 	}
 
 	/**
-	 * Strip credential-bearing headers (case-insensitively) and headers with control bytes.
+	 * Strip credential-bearing headers (case-insensitively), invalid HTTP header names,
+	 * and headers carrying unsafe non-string or control-byte values.
 	 *
 	 * @param array<mixed, mixed> $headers     Outbound request headers.
 	 * @param list<string>        $extra_names Additional header names to strip.
-	 * @return array<string, mixed>
+	 * @return array<string, string|list<string>>
 	 */
 	public static function strip_auth_headers( #[\SensitiveParameter] array $headers, array $extra_names = array() ): array {
 		$blocked = array_fill_keys( self::SENSITIVE_HEADERS, true );
@@ -85,12 +86,12 @@ final class HttpTransferPolicy {
 		}
 		$clean = array();
 		foreach ( $headers as $name => $value ) {
-			if ( ! is_string( $name ) || 1 === \preg_match( '/[\x00-\x1F\x7F]/', $name ) ) {
+			if ( ! is_string( $name ) || 1 !== \preg_match( "/\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/", $name ) || isset( $blocked[ strtolower( $name ) ] ) ) {
 				continue;
 			}
-			$key = strtolower( trim( $name, " \t" ) );
-			if ( '' !== $key && ! isset( $blocked[ $key ] ) ) {
-				$clean[ $name ] = $value;
+			$safe = self::safe_header_value( $value );
+			if ( null !== $safe ) {
+				$clean[ $name ] = $safe;
 			}
 		}
 		return $clean;
@@ -122,13 +123,16 @@ final class HttpTransferPolicy {
 		if ( null === $target || ! in_array( $target['origin'], $allowed, true ) ) {
 			return null;
 		}
-		$strip_auth = $credentials_already_stripped;
+		$normalized_path = '' !== $target['path'] ? self::remove_dot_segments( $target['path'] ) : '';
+		$strip_auth      = $credentials_already_stripped;
 		if ( ! $strip_auth ) {
 			$allowed_creds = self::normalize_allowed_origins( $credential_origins, $allow_ip_hosts );
-			$strip_auth    = null === $allowed_creds || ! in_array( $target['origin'], $allowed_creds, true );
+			$strip_auth    = null === $allowed_creds
+				|| ! in_array( $current['origin'], $allowed_creds, true )
+				|| ! in_array( $target['origin'], $allowed_creds, true );
 		}
 		return array(
-			'url'        => $target['url'],
+			'url'        => $target['origin'] . $normalized_path . $target['query'],
 			'origin'     => $target['origin'],
 			'strip_auth' => $strip_auth,
 		);
@@ -193,7 +197,7 @@ final class HttpTransferPolicy {
 		return '' !== $value && strlen( $value ) <= self::MAX_URL_BYTES && 1 === \preg_match( '/\A[\x21-\x7E]+\z/', $value ) && ! str_contains( $value, '\\' ) && ! str_contains( $value, '#' );
 	}
 
-	private static function normalize_authority( string $authority, bool $allow_ip_hosts ): ?string {
+	private static function normalize_authority( #[\SensitiveParameter] string $authority, bool $allow_ip_hosts ): ?string {
 		if ( str_starts_with( $authority, '[' ) ) {
 			if ( ! $allow_ip_hosts || 1 !== \preg_match( '/\A\[([^\[\]]+)\](?::([0-9]*))?\z/', $authority, $m ) || str_contains( $m[1], '%' ) || false === filter_var( $m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
 				return null;
@@ -234,7 +238,7 @@ final class HttpTransferPolicy {
 	}
 
 	/** @param array{origin: string, path: string, query: string, url: string} $current */
-	private static function resolve_location_candidate( array $current, #[\SensitiveParameter] string $location ): string {
+	private static function resolve_location_candidate( #[\SensitiveParameter] array $current, #[\SensitiveParameter] string $location ): string {
 		if ( str_starts_with( $location, '//' ) ) {
 			return 'https:' . $location;
 		}
@@ -252,7 +256,7 @@ final class HttpTransferPolicy {
 		return $current['origin'] . self::remove_dot_segments( $merged ) . $loc_query;
 	}
 
-	private static function remove_dot_segments( string $path ): string {
+	private static function remove_dot_segments( #[\SensitiveParameter] string $path ): string {
 		$output   = array();
 		$trailing = false;
 		foreach ( explode( '/', substr( $path, 1 ) ) as $segment ) {
@@ -268,6 +272,24 @@ final class HttpTransferPolicy {
 		}
 		$normalized = '/' . implode( '/', $output );
 		return $trailing && '/' !== $normalized ? $normalized . '/' : $normalized;
+	}
+
+	/** @return string|list<string>|null */
+	private static function safe_header_value( #[\SensitiveParameter] mixed $value ): string|array|null {
+		if ( is_string( $value ) ) {
+			return 0 === \preg_match( '/[\x00-\x1F\x7F]/', $value ) ? $value : null;
+		}
+		if ( ! is_array( $value ) || ! array_is_list( $value ) || array() === $value ) {
+			return null;
+		}
+		$clean = array();
+		foreach ( $value as $item ) {
+			if ( ! is_string( $item ) || 1 === \preg_match( '/[\x00-\x1F\x7F]/', $item ) ) {
+				return null;
+			}
+			$clean[] = $item;
+		}
+		return $clean;
 	}
 
 	private static function clamp_unsigned_decimal( string $decimal, int $max_seconds ): int {

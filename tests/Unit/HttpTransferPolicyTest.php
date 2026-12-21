@@ -76,27 +76,36 @@ final class HttpTransferPolicyTest extends TestCase {
 		self::assertFalse( HttpTransferPolicy::origin_allowed( 'https://evil.test/repos/a/b', array( 'https://api.github.com' ) ) );
 	}
 
-	public function test_strips_auth_headers_case_insensitively_and_drops_control_byte_keys(): void {
+	public function test_strips_auth_headers_case_insensitively_and_drops_malformed_names_or_values(): void {
 		$headers = array(
-			'Accept'              => 'application/vnd.github+json',
-			'Authorization'       => 'Bearer secret-token',
-			'AUTHORIZATION'       => 'token secret-2',
-			' authorization '     => 'Basic abc',
-			'Private-Token'       => 'glpat-secret',
-			'Proxy-Authorization' => 'Basic proxy',
-			'CoOkIe'              => 'session=secret',
-			'X-Custom-Token'      => 'extra-secret',
-			"X-Evil\r\nHeader"    => 'injected',
-			'User-Agent'          => 'RAN-Booster',
-			0                     => 'numeric-key',
+			'Accept'                  => 'application/vnd.github+json',
+			'Authorization'           => 'Bearer secret-token',
+			'AUTHORIZATION'           => 'token secret-2',
+			' authorization '         => 'Basic abc',
+			'Authorization: Bearer S' => '',
+			'Authorization:'          => 'Bearer S',
+			'Authorization :'         => 'S',
+			"Authorization\xC2\xA0"   => 'S',
+			'Private-Token'           => 'glpat-secret',
+			'Proxy-Authorization'     => 'Basic proxy',
+			'CoOkIe'                  => 'session=secret',
+			'X-Custom-Token'          => 'extra-secret',
+			"X-Evil\r\nHeader"        => 'injected',
+			'X-Injected-Value'        => "x\r\nAuthorization: Bearer S",
+			'X-Safe-List'             => array( 'one', 'two' ),
+			'X-Unsafe-List'           => array( 'one', "two\r\nAuthorization: Bearer S" ),
+			'X-Assoc-Value'           => array( 'a' => 'b' ),
+			'User-Agent'              => 'RAN-Booster',
+			0                         => 'numeric-key',
 		);
 
 		$cleaned = HttpTransferPolicy::strip_auth_headers( $headers, array( 'x-custom-token' ) );
 
 		self::assertSame(
 			array(
-				'Accept'     => 'application/vnd.github+json',
-				'User-Agent' => 'RAN-Booster',
+				'Accept'      => 'application/vnd.github+json',
+				'X-Safe-List' => array( 'one', 'two' ),
+				'User-Agent'  => 'RAN-Booster',
 			),
 			$cleaned
 		);
@@ -165,6 +174,24 @@ final class HttpTransferPolicyTest extends TestCase {
 			),
 			$bounce
 		);
+
+		// Bounce back to credential origin strips auth even if the caller forgot the monotonic flag.
+		$bounce_without_flag = HttpTransferPolicy::resolve_redirect(
+			'https://objects.githubusercontent.com/archive.zip',
+			'https://api.github.com/repos/a/b/zipball/v2',
+			$allowed,
+			$creds,
+			false
+		);
+		self::assertSame( true, $bounce_without_flag['strip_auth'] ?? null );
+
+		// Dot segments normalize on absolute and protocol-relative Location values too.
+		$abs_dots = HttpTransferPolicy::resolve_redirect(
+			'https://api.github.com/a',
+			'https://api.github.com/a/../b/./c',
+			$allowed
+		);
+		self::assertSame( 'https://api.github.com/b/c', $abs_dots['url'] ?? null );
 
 		// Omitted credential origins fail closed to strip_auth = true even on same origin.
 		$default_strip = HttpTransferPolicy::resolve_redirect(
@@ -264,22 +291,31 @@ final class HttpTransferPolicyTest extends TestCase {
 
 	public function test_marks_url_location_and_header_parameters_as_sensitive(): void {
 		$checks = array(
-			'normalize_origin'   => array( 'value' ),
-			'origin_allowed'     => array( 'url' ),
-			'strip_auth_headers' => array( 'headers' ),
-			'resolve_redirect'   => array( 'current_url', 'location' ),
+			'normalize_origin'           => array( 'value' ),
+			'origin_allowed'             => array( 'url' ),
+			'strip_auth_headers'         => array( 'headers' ),
+			'resolve_redirect'           => array( 'current_url', 'location' ),
+			'parse_https_url'            => array( 'url' ),
+			'is_safe_url_chars'          => array( 'value' ),
+			'normalize_authority'        => array( 'authority' ),
+			'resolve_location_candidate' => array( 'current', 'location' ),
+			'remove_dot_segments'        => array( 'path' ),
+			'safe_header_value'          => array( 'value' ),
 		);
 
 		foreach ( $checks as $method_name => $param_names ) {
 			$method = new ReflectionMethod( HttpTransferPolicy::class, $method_name );
+			$seen   = array();
 			foreach ( $method->getParameters() as $param ) {
 				if ( in_array( $param->getName(), $param_names, true ) ) {
+					$seen[] = $param->getName();
 					self::assertNotEmpty(
 						$param->getAttributes( SensitiveParameter::class ),
 						sprintf( '%s($%s) must carry #[\\SensitiveParameter].', $method_name, $param->getName() )
 					);
 				}
 			}
+			self::assertSame( $param_names, $seen, sprintf( '%s() parameter list changed.', $method_name ) );
 		}
 	}
 }
