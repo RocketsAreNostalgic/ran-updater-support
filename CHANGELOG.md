@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0-beta.19](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.18...v1.0.0-beta.19) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **helpers:** remove unused helpers and harden transfer policy ([#119](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/119))
+
+### Features
+
+* **http:** add pure-PHP HttpTransferPolicy ([#118](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/118)) ([e95eb1c](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/e95eb1c2723e0b4f5e6e9f0d2d8463d7ccf846a4))
+
+
+### Bug Fixes
+
+* **helpers:** remove unused helpers and harden transfer policy ([#119](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/119)) ([ba2bd10](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/ba2bd1093b9b9be9f89b263b867138906e3c3ad8))
+* **safety:** harden header parsing, path checks, and dist export ([#114](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/114)) ([fb525f6](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/fb525f6f4762a01e539a2ed982aa92122f93697a))
+
 ## [1.0.0-beta.18](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.17...v1.0.0-beta.18) (2026-12-19)
 
 
