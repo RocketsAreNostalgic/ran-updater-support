@@ -89,15 +89,18 @@ final class WordPressHeadersTest extends TestCase {
 		);
 	}
 
-	public function test_rejects_bare_short_open_tag_and_does_not_strip_line_one_bom(): void {
+	public function test_matches_short_open_tag_and_does_not_strip_line_one_bom(): void {
 		$labels = array(
 			'Name'    => 'Plugin Name',
 			'Version' => 'Version',
 		);
 
-		// WordPress Core get_file_data() matches only `<?php` (case-insensitive), never bare `<?`.
+		// WordPress Core get_file_data() uses `(?:<\?(?:php)?)?`, so bare `<?` matches line-1 headers.
 		self::assertSame(
-			array( 'Version' => array( '1.0.0' ) ),
+			array(
+				'Name'    => array( 'Short Tag' ),
+				'Version' => array( '1.0.0' ),
+			),
 			WordPressHeaders::parse(
 				"<? /** Plugin Name: Short Tag */\n * Version: 1.0.0\n",
 				$labels

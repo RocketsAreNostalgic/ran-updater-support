@@ -151,7 +151,10 @@ final class ArchiveSafety {
 	/**
 	 * Say which per-component rule rejects a single path segment, or null when it is admitted.
 	 *
-	 * Shared across archive entry inspection, repository-relative paths, and package directory checks.
+	 * @internal Shared across archive entry inspection, repository-relative paths, and package
+	 *           directory/plugin-file checks. Callers must enforce whole-path separator,
+	 *           control/format, UTF-8 validity, and unsafe-character rules separately.
+	 *
 	 * Returns one of: path_empty_component, path_dot_segment, component_too_long,
 	 * component_trailing_dot_or_space, component_reserved_name.
 	 */

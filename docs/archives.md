@@ -280,7 +280,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 
 ## What guarantees do reason codes provide?
 
-- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, or `TemporaryArchiveException::REASONS`).
+- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, `COLLISION_KEY_FAILURES`, or `TemporaryArchiveException::REASONS`).
 - Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
 - Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
 - Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.

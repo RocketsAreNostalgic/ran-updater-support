@@ -45,7 +45,7 @@ $headers = WordPressHeaders::parse(
 ### Rules and limits
 
 - Pass `$labels` as `[result_key => on_disk_label]` (matched case-insensitively).
-- Scans only the first `MAX_BYTES` (8,192 bytes). Handles `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` openings. Matches WordPress Core's `get_file_data()` by requiring `<?php` (not bare `<?`) and not stripping a leading UTF-8 BOM.
+- Scans only the first `MAX_BYTES` (8,192 bytes). Handles `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` or `<?/**` openings. Matches WordPress Core's `get_file_data()` by not stripping a leading UTF-8 BOM.
 - Absent labels are omitted from the returned array. Empty header values yield `['']`, `'0'` is kept, and duplicate occurrences stay in file order.
 - Both methods throw `RuntimeException` if the underlying PCRE scan fails, rather than returning partial or empty results.
 - `read()` checks `RegularFileStat::read()` first (rejecting symlinks, directories, and stream wrappers) and reads up to 8 KiB from one local read-only handle.

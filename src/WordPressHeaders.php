@@ -64,7 +64,7 @@ final class WordPressHeaders {
 
 		$headers = array();
 		foreach ( $labels as $key => $label ) {
-			$pattern = '/^[ \t]*(?:<\?php)?[ \t\/*#@]*'
+			$pattern = '/^[ \t]*(?:<\?(?:php)?)?[ \t\/*#@]*'
 				. preg_quote( $label, '/' ) . ':(.*?)(?:\*\/|\?>|$)/mi';
 			$matched = preg_match_all( $pattern, $contents, $matches );
 			if ( false === $matched ) {

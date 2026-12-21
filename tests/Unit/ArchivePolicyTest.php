@@ -281,10 +281,35 @@ final class ArchivePolicyTest extends TestCase {
 		} elseif ( ! class_exists( \Normalizer::class ) ) {
 			self::assertNull( $key_d );
 			self::assertSame( 'utf8_intl_unavailable', $reason_d );
+			if ( function_exists( 'mb_convert_case' ) ) {
+				self::assertIsString( $key_c );
+				self::assertNull( $reason_c );
+				self::assertSame( $key_c, $key_up );
+				self::assertNull( $reason_up );
+			}
 		}
 
 		$bad_reason = null;
 		self::assertNull( ArchiveSafety::collision_key( "plugin/\xff.svg", $bad_reason ) );
 		self::assertSame( 'utf8_normalization_failed', $bad_reason );
+	}
+
+	public function test_gitattributes_retains_runtime_and_shared_contract_fixtures_only(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect repository export rules.
+		$attributes = file_get_contents( $root . '/.gitattributes' );
+		self::assertIsString( $attributes );
+		foreach ( array(
+			'/docs export-ignore',
+			'/tests/* export-ignore',
+			'/tests/fixtures -export-ignore',
+			'/tests/fixtures/* export-ignore',
+			'/tests/fixtures/archive-safety.php -export-ignore',
+			'/tests/fixtures/failure-text-corpus.php -export-ignore',
+			'/tests/fixtures/path-reasons.php -export-ignore',
+			'/tests/fixtures/repository-relative-path.php -export-ignore',
+		) as $rule ) {
+			self::assertStringContainsString( $rule, $attributes );
+		}
 	}
 }

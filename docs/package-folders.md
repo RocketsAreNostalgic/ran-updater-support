@@ -137,7 +137,7 @@ The message never contains the input path. Construct it with `new InvalidReposit
 | --- | --- |
 | `path_too_long` | Raw input exceeds `MAX_PATH_BYTES` (4,096 bytes), before trimming. |
 | `path_control_character` | Raw input contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`) or a Unicode control, format, line separator, or paragraph separator (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), before trimming. |
-| `path_unsafe_character` | Input contains malformed UTF-8 or any of `: < > " \| ? *` (after drive-letter checks). |
+| `path_unsafe_character` | Input contains malformed UTF-8 (raw or percent-decoded), or any segment contains `: < > " \| ? *` (checked per segment after encoded-traversal and encoded-drive checks). |
 | `path_empty` | Input is empty after trimming spaces. |
 | `path_absolute` | Trimmed path starts with `/`. |
 | `path_backslash` | Path contains `\`. |
