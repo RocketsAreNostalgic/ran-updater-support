@@ -205,12 +205,12 @@ $wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
 
 | Method | Signature | Contract |
 | --- | --- | --- |
-| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, URLs over `4,096` bytes (`MAX_URL_BYTES`), invalid/empty ports, and (when `$allow_path` is `false`) any path or trailing slash. IP literals are rejected unless `$allow_ip_hosts` is `true`. Single-label hosts such as `localhost` are always rejected. |
+| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, URLs over `4,096` bytes (`MAX_URL_BYTES`), invalid/empty ports, and (when `$allow_path` is `false`) any path (including a trailing slash) or query string. IP literals are rejected unless `$allow_ip_hosts` is `true`. Single-label hosts such as `localhost` are always rejected. |
 | `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins (no paths or trailing slashes), failing closed (`null`) if empty or if any single entry is invalid. |
 | `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` is at most `MAX_URL_BYTES` (`4,096` bytes) and has a valid HTTPS origin present in the non-empty allowlist. |
 | `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Job-Token`, `Deploy-Token`, `Proxy-Authorization`, `Cookie`, and any additional vendor-specific header names passed via `$extra_names` (such as `X-Api-Key`). Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
 | `is_redirect_status()` | `HttpTransferPolicy::is_redirect_status( int $status ): bool` | Matches `301`, `302`, `303`, `307`, and `308`. |
-| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist, while strictly rejecting empty `Location` values, `#` fragments, and URLs over `MAX_URL_BYTES` (`4,096` bytes). Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty or contains any invalid entry (even on same-host hops), or when either the current or target origin is outside `$credential_origins`. |
+| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist, while strictly rejecting empty `Location` values, `#` fragments, and URLs over `MAX_URL_BYTES` (`4,096` bytes). Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty or contains any invalid entry (even on same-origin hops), or when either the current or target origin is outside `$credential_origins`. |
 | `parse_retry_after()` | `HttpTransferPolicy::parse_retry_after( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative integer delta-seconds or exact RFC 7231 IMF-fixdate HTTP-dates, clamped to `[0, $max_seconds]`. |
 | `parse_rate_limit_reset()` | `HttpTransferPolicy::parse_rate_limit_reset( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative Unix epoch timestamps into a delay clamped to `[0, $max_seconds]`. |
 
@@ -218,7 +218,7 @@ All URL, redirect location, and header parameters are annotated with `#[\Sensiti
 
 ## Consumer matrix and pre-1.0 boundary
 
-Verified across current `main` of `ran-booster`, `ran-wp-release-updater` (inlined via `src/Dependency/`), `ran-wp-branch-updater`, `ran-booster-github-provider`, and `ran-booster-bitbucket`:
+Verified across current `main` of `ran-booster`, `ran-wp-release-updater` (inlined via `src/Dependency/`), `ran-wp-branch-updater`, `ran-booster-github`, and `ran-booster-bitbucket`:
 
 | Class | Active consumers (`main`) | Pre-1.0 boundary status |
 | --- | --- | --- |
@@ -230,8 +230,8 @@ Verified across current `main` of `ran-booster`, `ran-wp-release-updater` (inlin
 | `WordPressHeaders` | `ran-booster`, `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
 | `RegularFileStat` | `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
 | `RuntimeVersion` | `ran-wp-release-updater`, `ran-wp-branch-updater` | Core shared kernel |
-| `RepositoryRelativePath` | `ran-wp-release-updater`, `ran-wp-branch-updater`, `ran-booster-github-provider` | Core shared kernel |
-| `InvalidRepositoryPathException` | `ran-wp-release-updater` (used by `PackageDirectory` / `RepositoryRelativePath`) | Core shared kernel |
+| `RepositoryRelativePath` | `ran-wp-release-updater`, `ran-wp-branch-updater`, `ran-booster-github` | Core shared kernel |
+| `InvalidRepositoryPathException` | `ran-wp-release-updater` (direct); also thrown by `RepositoryRelativePath` and wrapped by `PackageDirectory` in `ran-booster`, `ran-wp-branch-updater`, and `ran-booster-github` | Core shared kernel |
 | `TemporaryArchive` | `ran-booster` (`ExtensionInstaller`) | Active Booster consumer; retained |
 | `TemporaryArchiveException` | `ran-booster` (`ExtensionInstaller`, `BranchArchiveTransfer`) | Active Booster consumer; retained |
 | `HttpTransferPolicy` | Slated for `ran-wp-release-updater` and `ran-wp-branch-updater` after `1.0.0-beta.19` | Shared HTTP policy primitive |
@@ -240,7 +240,9 @@ Verified across current `main` of `ran-booster`, `ran-wp-release-updater` (inlin
 
 ## Downstream source-sync manifest
 
-Consumers that copy `src/*.php` under a private namespace (such as `ran-wp-release-updater`'s `src/Dependency/` tree) can verify exact file parity against the exported fixture `tests/fixtures/source-manifest.php`. That fixture records the canonical namespace (`RAN\UpdaterSupport\V1`) and the sorted SHA-256 digest and byte size of every `src/*.php` file, and CI enforces that every `src/*.php` file uses LF line endings and declares the canonical namespace string exactly once so namespace-rewriting stays deterministic.
+The exported fixture `tests/fixtures/source-manifest.php` records the canonical namespace (`RAN\UpdaterSupport\V1`) and the sorted SHA-256 digest and byte size of every canonical `src/*.php` file, and CI enforces that every `src/*.php` file uses LF line endings and declares the canonical namespace string exactly once so namespace rewriting stays deterministic.
+
+Because rewriting the namespace changes a file's SHA-256 digest and byte count, consumers that inline copies under a private namespace (such as `ran-wp-release-updater`'s `src/Dependency/` tree) verify parity with their installed/pinned tag by hashing the canonical `vendor/.../src/*.php` source against `tests/fixtures/source-manifest.php` before rewriting (or reversing the single-namespace declaration before hashing) and comparing the rewritten output byte-for-byte. This proves exact parity with the installed package tag; it does not check whether a newer upstream tag has been released.
 
 ## Where next
 

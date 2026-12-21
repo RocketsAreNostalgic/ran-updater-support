@@ -1,11 +1,14 @@
 <?php
 
 /**
- * Deterministic source manifest for downstream namespace-rewritten consumers.
+ * Deterministic source manifest for canonical src/*.php files.
  *
- * Consumers that inline copies of src/*.php under a private namespace (such as
- * ran-wp-release-updater/src/Dependency/) can verify their synced copies against
- * these exact SHA-256 digests, byte counts, and exported class inventory.
+ * SHA-256 digests and byte counts cover the canonical `RAN\UpdaterSupport\V1`
+ * files in `src/`. Consumers that inline copies under a private namespace (such
+ * as `ran-wp-release-updater/src/Dependency/`) can verify parity with their
+ * pinned package tag by hashing the canonical `vendor/.../src/*.php` source
+ * before rewriting (or restoring the canonical namespace before hashing) and
+ * comparing the rewritten output byte-for-byte.
  */
 
 declare(strict_types=1);
@@ -26,8 +29,8 @@ return array(
 			'bytes'  => 1491,
 		),
 		'HttpTransferPolicy.php'             => array(
-			'sha256' => 'fa5314ee9c1dd7ee092a0debf470abdc2a388aefdd38532f1ae6133fa8d06e7d',
-			'bytes'  => 13441,
+			'sha256' => 'f618f85e61f8acf766d267d4027b51f21b0aee1e31f9cfcfc1b06c860d00c0fe',
+			'bytes'  => 13591,
 		),
 		'InvalidRepositoryPathException.php' => array(
 			'sha256' => '6b241038b352910ee9420bc052b7e8ddc9a4f2b0062532ff3b89aeb657629d96',
