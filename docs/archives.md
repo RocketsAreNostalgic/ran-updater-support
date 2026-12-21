@@ -198,6 +198,10 @@ $collision = ArchiveSafety::collision_failure(
 
 `collision_failure()` does not report which path collided. If you display a conflicting path in your own diagnostics, take it from your input list and escape and bound it as untrusted publisher text.
 
+### Unicode collision keys
+
+When admitting UTF-8 paths (`allow_utf8: true`), use `ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` to fold paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable.
+
 ## Managing temporary archive files
 
 `TemporaryArchive::with_archive()` scopes a downloaded archive file to one synchronous operation: allocate an empty local file, write the archive in place, verify its identity, size, and SHA-256 digest, hand it to your consumer callback, and remove the file afterward.
@@ -276,7 +280,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 
 ## What guarantees do reason codes provide?
 
-- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, or `TemporaryArchiveException::REASONS`).
+- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, `COLLISION_KEY_FAILURES`, or `TemporaryArchiveException::REASONS`).
 - Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
 - Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
 - Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.

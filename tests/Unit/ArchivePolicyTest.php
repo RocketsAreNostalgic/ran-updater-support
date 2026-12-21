@@ -240,4 +240,76 @@ final class ArchivePolicyTest extends TestCase {
 			unlink( $path );
 		}
 	}
+
+	public function test_component_failure_unifies_segment_safety_checks(): void {
+		self::assertNull( ArchiveSafety::component_failure( 'plugin-name' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'console' ) );
+		self::assertSame( 'path_empty_component', ArchiveSafety::component_failure( '' ) );
+		self::assertSame( 'path_dot_segment', ArchiveSafety::component_failure( '.' ) );
+		self::assertSame( 'path_dot_segment', ArchiveSafety::component_failure( '..' ) );
+		self::assertSame( 'component_too_long', ArchiveSafety::component_failure( str_repeat( 'a', 256 ) ) );
+		self::assertSame( 'component_trailing_dot_or_space', ArchiveSafety::component_failure( 'file.' ) );
+		self::assertSame( 'component_trailing_dot_or_space', ArchiveSafety::component_failure( 'file ' ) );
+		self::assertSame( 'component_reserved_name', ArchiveSafety::component_failure( 'con.txt' ) );
+		self::assertSame( 'component_reserved_name', ArchiveSafety::component_failure( 'COM¹.png' ) );
+	}
+
+	public function test_collision_key_handles_ascii_fast_path_and_unicode_normalization(): void {
+		self::assertSame(
+			array( 'utf8_normalization_failed', 'utf8_intl_unavailable', 'utf8_mbstring_unavailable' ),
+			ArchiveSafety::COLLISION_KEY_FAILURES
+		);
+
+		$reason = 'preexisting';
+		self::assertSame( 'plugin/main.php', ArchiveSafety::collision_key( 'Plugin/Main.PHP', $reason ) );
+		self::assertNull( $reason );
+
+		$nfc    = "plugin/Caf\xc3\xa9.svg";
+		$nfd    = "plugin/Cafe\xcc\x81.svg";
+		$upper  = "PLUGIN/CAF\xc3\x89.SVG";
+		$key_c  = ArchiveSafety::collision_key( $nfc, $reason_c );
+		$key_d  = ArchiveSafety::collision_key( $nfd, $reason_d );
+		$key_up = ArchiveSafety::collision_key( $upper, $reason_up );
+
+		if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+			self::assertIsString( $key_c );
+			self::assertNull( $reason_c );
+			self::assertSame( $key_c, $key_d );
+			self::assertNull( $reason_d );
+			self::assertSame( $key_c, $key_up );
+			self::assertNull( $reason_up );
+		} elseif ( ! class_exists( \Normalizer::class ) ) {
+			self::assertNull( $key_d );
+			self::assertSame( 'utf8_intl_unavailable', $reason_d );
+			if ( function_exists( 'mb_convert_case' ) ) {
+				self::assertIsString( $key_c );
+				self::assertNull( $reason_c );
+				self::assertSame( $key_c, $key_up );
+				self::assertNull( $reason_up );
+			}
+		}
+
+		$bad_reason = null;
+		self::assertNull( ArchiveSafety::collision_key( "plugin/\xff.svg", $bad_reason ) );
+		self::assertSame( 'utf8_normalization_failed', $bad_reason );
+	}
+
+	public function test_gitattributes_retains_runtime_and_shared_contract_fixtures_only(): void {
+		$root = dirname( __DIR__, 2 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect repository export rules.
+		$attributes = file_get_contents( $root . '/.gitattributes' );
+		self::assertIsString( $attributes );
+		foreach ( array(
+			'/docs export-ignore',
+			'/tests/* export-ignore',
+			'/tests/fixtures -export-ignore',
+			'/tests/fixtures/* export-ignore',
+			'/tests/fixtures/archive-safety.php -export-ignore',
+			'/tests/fixtures/failure-text-corpus.php -export-ignore',
+			'/tests/fixtures/path-reasons.php -export-ignore',
+			'/tests/fixtures/repository-relative-path.php -export-ignore',
+		) as $rule ) {
+			self::assertStringContainsString( $rule, $attributes );
+		}
+	}
 }

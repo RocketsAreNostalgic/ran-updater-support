@@ -54,10 +54,14 @@ final class RepositoryRelativePathTest extends TestCase {
 	/** @return array<string, array{int, string, string}> */
 	public static function pcre_failure_cases(): array {
 		return array(
-			'raw control check'      => array( 1, 'packages/plugin', 'path_control_character' ),
-			'raw drive-letter check' => array( 2, 'packages/plugin', 'path_drive_letter' ),
-			'decoded drive check'    => array( 3, '%41bc/plugin', 'path_encoded_drive_letter' ),
-			'decoded control check'  => array( 4, '%41bc/plugin', 'path_encoded_control_character' ),
+			'raw control check'         => array( 1, 'packages/plugin', 'path_control_character' ),
+			'raw unicode control check' => array( 2, 'packages/plugin', 'path_unsafe_character' ),
+			'raw drive-letter check'    => array( 3, 'packages/plugin', 'path_drive_letter' ),
+			'segment reserved check'    => array( 4, 'packages/plugin', 'component_reserved_name' ),
+			'raw unsafe-char check'     => array( 5, 'packages/plugin', 'path_unsafe_character' ),
+			'decoded drive check'       => array( 5, '%41bc/plugin', 'path_encoded_drive_letter' ),
+			'decoded control check'     => array( 6, '%41bc/plugin', 'path_encoded_control_character' ),
+			'decoded unicode check'     => array( 7, '%41bc/plugin', 'path_unsafe_character' ),
 		);
 	}
 
