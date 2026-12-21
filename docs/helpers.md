@@ -4,7 +4,7 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, Git reference syntax, webhook authority matching, and HTTP transfer policy.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, and HTTP transfer policy.
 
 Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs without WordPress or network access.
 
@@ -15,8 +15,6 @@ Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs wit
 | Check a relative WordPress plugin file identifier | [PluginFileIdentifier](#pluginfileidentifier) |
 | Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
 | Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
-| Validate a named Git branch or tag reference | [GitReferenceSyntax](#gitreferencesyntax) |
-| Match a verified webhook delivery against authorized profiles | [WebhookAuthorityMatcher](#webhookauthoritymatcher) |
 | Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
 
 ## WordPressHeaders
@@ -129,61 +127,6 @@ $is_vcs = TargetWorkingCopy::is_working_copy( '/path/to/installed/plugin' ); // 
 
 `TargetWorkingCopy::is_working_copy( string $folder ): bool` checks directly inside `$folder` for `.git`, `.svn`, `.hg`, or `.bzr` (files, directories, or symlinks, including dangling links). It returns `false` before calling the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`). It does not walk ancestor directories.
 
-## GitReferenceSyntax
-
-Validates a named Git branch or tag reference against Git's [ref-format rules](https://git-scm.com/docs/git-check-ref-format) plus product bounds.
-
-```php
-use RAN\UpdaterSupport\V1\GitReferenceSyntax;
-
-GitReferenceSyntax::is_valid_named_reference( 'release/v1.2.3' ); // true
-GitReferenceSyntax::is_valid_named_reference( 'main.lock' );      // false
-GitReferenceSyntax::is_valid_named_reference( '-main' );          // false
-```
-
-`GitReferenceSyntax::is_valid_named_reference( string $reference ): bool` enforces:
-
-- non-empty, no leading or trailing whitespace, and at most `GitReferenceSyntax::MAX_REFERENCE_BYTES` (`255` bytes),
-- not `@`,
-- no leading `-` or `/`, no trailing `/` or `.`,
-- no `..`, `@{`, or `//`,
-- no ASCII control bytes (`0x00`–`0x1F`, `0x7F`), space (`0x20`), or `~ ^ : ? * [ \ %`,
-- no `/`-separated segment that is empty, starts with `.`, or ends with `.lock` (ASCII case-insensitive),
-- valid UTF-8 with no Unicode control, format, or line/paragraph separator characters (`\p{Cc}`, `\p{Cf}`, `\p{Zl}`, `\p{Zp}`), matching `ArchiveSafety::path_failure()`.
-
-Valid non-ASCII UTF-8 branch names (for example `feature/café` or `release/日本語-1.0`) are accepted within the 255-byte limit. Sequences that include invisible format characters (such as bidi overrides or ZWJ-joined emoji like `feat/👩‍💻`) are rejected by `\p{Cf}`.
-
-## WebhookAuthorityMatcher
-
-Matches a verified webhook delivery's repository authority ID and repository locator against non-secret authorized profile rows, or compares two repository locators.
-
-**Verify provider identity and webhook signatures before calling this class.** `WebhookAuthorityMatcher` checks authorization scope only—it does not verify HMAC signatures, secrets, or provider identity. Pass only non-secret canonical profile metadata (`scope`, `target`, `authority_id`).
-
-```php
-use RAN\UpdaterSupport\V1\WebhookAuthorityMatcher;
-
-$profiles = array(
-	array(
-		'scope'        => 'owner',
-		'target'       => 'acme',
-		'authority_id' => '',
-	),
-	array(
-		'scope'        => 'repository',
-		'target'       => 'acme/plugin',
-		'authority_id' => 'repo-authority-123',
-	),
-);
-
-$authorized   = WebhookAuthorityMatcher::matches_authorized_profiles( $profiles, 'repo-authority-123', 'acme/plugin' ); // true
-$same_locator = WebhookAuthorityMatcher::repository_target_matches( '/Acme/Plugin/', 'acme/plugin' );                   // true
-```
-
-| Method | Signature | Rules |
-| --- | --- | --- |
-| `matches_authorized_profiles()` | `WebhookAuthorityMatcher::matches_authorized_profiles( array $profiles, string $repository_authority_id, string $repository ): bool` | Fails closed (`false`) if `$repository_authority_id` is empty, even for `owner`-scoped profiles. Skips malformed rows or rows missing string `scope`, `target`, or `authority_id` keys. For `scope` `'owner'` (trimmed, case-insensitive), trims whitespace and `/` from `target`, lowercases ASCII, and compares non-empty `target` to the lowercased owner segment of `$repository` (after trimming `/` from `$repository`). For `scope` `'repository'`, compares non-empty `authority_id` against `$repository_authority_id` with `hash_equals()` (ignoring `target`, so renames still match). Unknown scopes are ignored. |
-| `repository_target_matches()` | `WebhookAuthorityMatcher::repository_target_matches( string $target, string $repository_locator ): bool` | Trims leading and trailing `/` (not whitespace) from both strings and compares ASCII case-insensitively with `strcasecmp()`. |
-
 ## HttpTransferPolicy
 
 Pure-PHP policy helpers for HTTPS origin allowlisting, credential-header stripping, fail-closed redirect resolution, and bounded retry/rate-limit delay parsing.
@@ -195,26 +138,36 @@ $origin   = HttpTransferPolicy::normalize_origin( 'https://API.GitHub.COM:443' )
 $headers  = HttpTransferPolicy::strip_auth_headers( array( 'Authorization' => 'Bearer ...', 'Accept' => 'application/json' ) );
 $redirect = HttpTransferPolicy::resolve_redirect(
 	'https://api.github.com/repos/acme/plugin/zipball/v1',
-	'https://objects.githubusercontent.com/archive.zip',
-	array( 'https://api.github.com', 'https://objects.githubusercontent.com' ),
+	'https://codeload.github.com/acme/plugin/legacy.zip/refs/tags/v1',
+	array( 'https://api.github.com', 'https://codeload.github.com' ),
 	array( 'https://api.github.com' )
 );
-// ['url' => 'https://objects.githubusercontent.com/archive.zip', 'origin' => 'https://objects.githubusercontent.com', 'strip_auth' => true]
+// ['url' => 'https://codeload.github.com/acme/plugin/legacy.zip/refs/tags/v1', 'origin' => 'https://codeload.github.com', 'strip_auth' => true]
 $wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
 ```
 
 | Method | Signature | Contract |
 | --- | --- | --- |
-| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, invalid/empty ports, and (by default) IP literals and single-label hosts. |
-| `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins, failing closed (`null`) if empty or if any entry is invalid. |
-| `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` has a valid HTTPS origin present in the non-empty allowlist. |
-| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Proxy-Authorization`, `Cookie`, and any extra header names. Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
+| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, URLs over `4,096` bytes (`MAX_URL_BYTES`), invalid/empty ports, and (when `$allow_path` is `false`) any path (including a trailing slash) or query string. IP literals are rejected unless `$allow_ip_hosts` is `true`. Single-label hosts such as `localhost` are always rejected. |
+| `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins (no paths or trailing slashes), failing closed (`null`) if empty or if any single entry is invalid. |
+| `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` is at most `MAX_URL_BYTES` (`4,096` bytes) and has a valid HTTPS origin present in the non-empty allowlist. |
+| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Job-Token`, `Deploy-Token`, `Proxy-Authorization`, `Cookie`, and any additional vendor-specific header names passed via `$extra_names` (such as `X-Api-Key`). Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
 | `is_redirect_status()` | `HttpTransferPolicy::is_redirect_status( int $status ): bool` | Matches `301`, `302`, `303`, `307`, and `308`. |
-| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist. Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty, or when either the current or target origin is outside `$credential_origins`. |
+| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist, while strictly rejecting empty `Location` values, `#` fragments, and URLs over `MAX_URL_BYTES` (`4,096` bytes). Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty or contains any invalid entry (even on same-origin hops), or when either the current or target origin is outside `$credential_origins`. |
 | `parse_retry_after()` | `HttpTransferPolicy::parse_retry_after( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative integer delta-seconds or exact RFC 7231 IMF-fixdate HTTP-dates, clamped to `[0, $max_seconds]`. |
 | `parse_rate_limit_reset()` | `HttpTransferPolicy::parse_rate_limit_reset( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative Unix epoch timestamps into a delay clamped to `[0, $max_seconds]`. |
 
 All URL, redirect location, and header parameters are annotated with `#[\SensitiveParameter]`. Callers remain responsible for transport execution, DNS/SSRF network enforcement, redirect hop-count limits, and response-size caps.
+
+## Copying helpers into your own namespace
+
+If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` lists the SHA-256 and the size in bytes of every PHP file in `src/`.
+
+1. Check each file in the installed package's `src/` against the manifest.
+2. In each file, replace `RAN\UpdaterSupport\V1` with your own namespace. It appears exactly once.
+3. Compare the result with your copy, byte for byte.
+
+This shows that your copy matches the version you installed. It doesn't tell you whether there's a newer one.
 
 ## Where next
 

@@ -47,7 +47,7 @@
       "@analyze",
       "@test"
     ],
-    "validate:strict": "composer validate --strict --no-check-publish",
+    "validate:strict": "composer validate --strict",
     "test:standards": "node --test tests/owned-methods.test.mjs",
     "test:contract": "php tests/contract.php",
     "test:unit": "@php vendor/bin/phpunit --bootstrap vendor/autoload.php --do-not-cache-result --fail-on-warning tests/Unit",

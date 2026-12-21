@@ -60,9 +60,10 @@ final class HttpTransferPolicyTest extends TestCase {
 		self::assertNull( HttpTransferPolicy::normalize_origin( $candidate, $allow_path ) );
 	}
 
-	public function test_ip_zone_id_and_invalid_ip_fail_closed_even_when_ip_hosts_allowed(): void {
+	public function test_ip_zone_id_invalid_ip_and_single_label_hosts_fail_closed_when_ip_hosts_allowed(): void {
 		self::assertNull( HttpTransferPolicy::normalize_origin( 'https://[fe80::1%25eth0]', false, true ) );
 		self::assertNull( HttpTransferPolicy::normalize_origin( 'https://0177.0.0.1', false, true ) );
+		self::assertNull( HttpTransferPolicy::normalize_origin( 'https://localhost:8443', false, true ) );
 	}
 
 	public function test_origin_allowlist_fails_closed_on_empty_or_malformed_entries(): void {
@@ -87,6 +88,8 @@ final class HttpTransferPolicyTest extends TestCase {
 			'Authorization :'         => 'S',
 			"Authorization\xC2\xA0"   => 'S',
 			'Private-Token'           => 'glpat-secret',
+			'Job-Token'               => 'glcbt-secret',
+			'DEPLOY-TOKEN'            => 'gldt-secret',
 			'Proxy-Authorization'     => 'Basic proxy',
 			'CoOkIe'                  => 'session=secret',
 			'X-Custom-Token'          => 'extra-secret',
@@ -215,6 +218,23 @@ final class HttpTransferPolicyTest extends TestCase {
 			$default_strip
 		);
 
+		// Invalid entry in credential origins fails closed to strip_auth = true even on a same-origin hop.
+		$invalid_creds = HttpTransferPolicy::resolve_redirect(
+			'https://api.github.com/repos/a/b/zipball/v1',
+			'/repos/a/b/zipball/v2',
+			$allowed,
+			array( 'https://api.github.com', 'http://invalid.test' ),
+			false
+		);
+		self::assertSame(
+			array(
+				'url'        => 'https://api.github.com/repos/a/b/zipball/v2',
+				'origin'     => 'https://api.github.com',
+				'strip_auth' => true,
+			),
+			$invalid_creds
+		);
+
 		// Protocol-relative and query-only relative redirects resolve cleanly.
 		$proto_rel = HttpTransferPolicy::resolve_redirect(
 			'https://api.github.com/a',
@@ -242,6 +262,7 @@ final class HttpTransferPolicyTest extends TestCase {
 	public function test_rejects_disallowed_or_hostile_redirects(): void {
 		$allowed = array( 'https://api.github.com', 'https://objects.githubusercontent.com' );
 
+		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', '', $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', 'https://evil.test/a', $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', '//evil.test/a', $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', 'http://api.github.com/a', $allowed ) );
@@ -251,6 +272,8 @@ final class HttpTransferPolicyTest extends TestCase {
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', 'https://api.github.com\\@evil.test', $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', 'javascript:alert(1)', $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', 'https:relative', $allowed ) );
+		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', '/' . str_repeat( 'a', HttpTransferPolicy::MAX_URL_BYTES ), $allowed ) );
+		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/' . str_repeat( 'a', HttpTransferPolicy::MAX_URL_BYTES - 40 ) . '/x', str_repeat( 'b', 50 ), $allowed ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'https://api.github.com/a', '/ok', array() ) );
 		self::assertNull( HttpTransferPolicy::resolve_redirect( 'http://api.github.com/a', '/ok', $allowed ) );
 	}

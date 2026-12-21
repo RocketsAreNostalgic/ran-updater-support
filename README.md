@@ -15,7 +15,7 @@ RAN Updater Support is a small PHP library of shared safety checks. [Booster](ht
 | Check that a ZIP is safe to unpack, and clean up the temporary copy | [Archives](docs/archives.md) |
 | Check the names of plugin and theme folders, and tell whether two names could be the same folder | [Package folders](docs/package-folders.md) |
 | Decide whether an error message is safe to show or log, or might contain a secret | [Failure text](docs/failure-text.md) |
-| Read plugin and theme headers, compare PHP and WordPress versions, check Git branch names, and other small jobs | [Helpers](docs/helpers.md) |
+| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, and other small jobs | [Helpers](docs/helpers.md) |
 
 When a check refuses something, it gives a short fixed reason or just says no. It never repeats the file name, path, or text it was given.
 
@@ -59,7 +59,6 @@ Replace the version with the newest one in [Releases](https://github.com/Rockets
 ## What does it leave to you?
 
 - **Unpacking the ZIP.** It checks the details you pass in. Your code still has to unpack the files, limit how much data comes out, and check where each file goes.
-- **Checking that a webhook is real.** Check its signature first. The library only tells you whether a repository is on your list.
 - **Escaping.** It drops text that looks like a secret, but it can't catch every one. Use a fixed message where you can, and always escape what you show.
 - **Installing and locking.** It never changes WordPress or your site.
 

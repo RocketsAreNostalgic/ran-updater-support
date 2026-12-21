@@ -16,14 +16,16 @@ final class HttpTransferPolicy {
 	public const MAX_URL_BYTES           = 4096;
 	public const DEFAULT_MAX_RETRY_AFTER = 86400;
 	public const REDIRECT_STATUSES       = array( 301, 302, 303, 307, 308 );
-	public const SENSITIVE_HEADERS       = array( 'authorization', 'private-token', 'proxy-authorization', 'cookie' );
+	public const SENSITIVE_HEADERS       = array( 'authorization', 'private-token', 'job-token', 'deploy-token', 'proxy-authorization', 'cookie' );
 
 	/**
 	 * Normalize an HTTPS origin (`https://host[:port]`, omitting `:443`), or return null.
 	 *
 	 * Rejects non-HTTPS schemes, userinfo (including bare `@`), fragments, backslashes,
-	 * control/non-ASCII bytes, invalid/empty ports, and (unless `$allow_ip_hosts`) IP literals
-	 * and single-label hosts.
+	 * control/non-ASCII bytes, URLs over `MAX_URL_BYTES`, invalid/empty ports, and (when
+	 * `$allow_path` is false) any path (including a trailing slash) or query string. IP
+	 * literals are rejected unless `$allow_ip_hosts` is true. Single-label hosts such as
+	 * `localhost` are always rejected.
 	 */
 	public static function normalize_origin( #[\SensitiveParameter] string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string {
 		$parsed = self::parse_https_url( $value, $allow_ip_hosts );
@@ -106,8 +108,9 @@ final class HttpTransferPolicy {
 	 * Resolve and validate one HTTP redirect hop against explicit origin allowlists.
 	 *
 	 * Fails closed (`null`) on empty/invalid allowlists, unsafe URLs, or disallowed origins.
-	 * Auth stripping is monotonic: once stripped, when `$credential_origins` is empty, or when
-	 * either the current or target origin is outside `$credential_origins`, `strip_auth` is true.
+	 * Auth stripping is monotonic: once stripped, when `$credential_origins` is empty or
+	 * contains any invalid entry (even on same-origin hops), or when either the current or
+	 * target origin is outside `$credential_origins`, `strip_auth` is true.
 	 *
 	 * @param array<mixed> $allowed_redirect_origins Non-empty list of allowed HTTPS redirect origins.
 	 * @param array<mixed> $credential_origins       Optional HTTPS origins permitted to retain auth headers.
