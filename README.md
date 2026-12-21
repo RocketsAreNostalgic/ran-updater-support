@@ -67,6 +67,7 @@ Replace the version with the newest one in [Releases](https://github.com/Rockets
 
 | If you want to | Start here |
 | --- | --- |
+| See which packages consume each helper and the downstream sync manifest | [Helpers](docs/helpers.md#consumer-matrix-and-pre-10-boundary) |
 | Change an error code, or what text is allowed | [Reporting failures](docs/failure-reporting.md) |
 | Suggest a change | [Contributing](CONTRIBUTING.md) |
 | Ask a question or report a bug | [Support](SUPPORT.md) |

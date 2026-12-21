@@ -8,6 +8,7 @@
 /tests/fixtures/failure-text-corpus.php -export-ignore
 /tests/fixtures/path-reasons.php -export-ignore
 /tests/fixtures/repository-relative-path.php -export-ignore
+/tests/fixtures/source-manifest.php -export-ignore
 /vendor export-ignore
 /.agents export-ignore
 /.github export-ignore

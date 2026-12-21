@@ -87,6 +87,8 @@ final class HttpTransferPolicyTest extends TestCase {
 			'Authorization :'         => 'S',
 			"Authorization\xC2\xA0"   => 'S',
 			'Private-Token'           => 'glpat-secret',
+			'Job-Token'               => 'glcbt-secret',
+			'DEPLOY-TOKEN'            => 'gldt-secret',
 			'Proxy-Authorization'     => 'Basic proxy',
 			'CoOkIe'                  => 'session=secret',
 			'X-Custom-Token'          => 'extra-secret',
