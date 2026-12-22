@@ -9,6 +9,7 @@ https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/n
 
 If that form is unavailable, email
 [security@rocketsarenostalgic.com](mailto:security@rocketsarenostalgic.com).
+Never report a vulnerability in a public issue.
 Do not include vulnerability details, credentials, tokens, private repository
 information, site data, temporary paths, archives, or log extracts in a public
 issue.
