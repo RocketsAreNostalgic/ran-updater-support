@@ -55,6 +55,14 @@ final class WordPressUpdaterLockTest extends TestCase {
 			self::assertSame( $reason, $exception->reason() );
 			self::assertSame( 'lock_storage' === $reason, $exception->is_ambiguous() );
 		}
+		self::assertSame(
+			'WordPress updater lock value is invalid.',
+			( new WordPressUpdaterLockException( 'lock_token_invalid' ) )->getMessage()
+		);
+		self::assertNotSame(
+			( new WordPressUpdaterLockException( 'lock_held' ) )->getMessage(),
+			( new WordPressUpdaterLockException( 'lock_token_invalid' ) )->getMessage()
+		);
 
 		$this->expectException( InvalidArgumentException::class );
 		new WordPressUpdaterLockException( 'unknown_reason' );
@@ -352,9 +360,11 @@ final class WordPressUpdaterLockTest extends TestCase {
 		);
 		$cache_db                                       = new FakeLockPrefixWpdb( 'wp_3_options', 'wp_' );
 		$cache_lock                                     = new WordPressUpdaterLock( $cache_db, static fn (): int => $now );
+		$scopes_prop                                    = new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' );
 		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $cache_lock->acquire(), true ) );
 		self::assertSame( 3, $GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] );
 		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $cache_db->rows['wp_5_options'] ?? array() );
+		self::assertSame( array(), $scopes_prop->getValue( $cache_lock ) );
 		$recovered = $cache_lock->acquire();
 		self::assertSame( $recovered, $cache_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] ?? null );
 		self::assertTrue( $cache_lock->release( $recovered ) );
@@ -409,7 +419,6 @@ final class WordPressUpdaterLockTest extends TestCase {
 				return parent::release( $token );
 			}
 		};
-		$scopes_prop   = new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' );
 		$scopes_prop->setValue(
 			$override_lock,
 			array(
@@ -426,6 +435,47 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertIsArray( $remaining_scopes );
 		self::assertSame( array( $fresh_token ), array_keys( $remaining_scopes ) );
 		self::assertTrue( $override_lock->release( $fresh_token ) );
+
+		// 8. Stale takeover binds to the read table even when acquired_scopes maps the same token to another table, and preserves that other-table entry.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'     => true,
+			'blog_id'       => 2,
+			'cache_blog_id' => 2,
+			'main_network'  => 1,
+			'main_sites'    => array(
+				1 => 5,
+				2 => 7,
+			),
+			'deleted'       => array(),
+			'events'        => array(),
+		);
+		$distinct_db                                    = new FakeLockPrefixWpdb( 'wp_2_options', 'wp_' );
+		$distinct_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] = $stale;
+		$distinct_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] = $stale;
+		$distinct_lock  = new class( $distinct_db, static fn (): int => $now ) extends WordPressUpdaterLock {
+			public function release( string $token ): bool {
+				$GLOBALS['ran_updater_support_test_lock_state']['main_network'] = 2;
+				return parent::release( $token );
+			}
+		};
+		$distinct_scope = array(
+			'table'   => 'wp_7_options',
+			'site_id' => 7,
+		);
+		$scopes_prop->setValue(
+			$distinct_lock,
+			array(
+				$stale => $distinct_scope,
+			)
+		);
+		$distinct_fresh = $distinct_lock->acquire();
+		self::assertSame( $distinct_fresh, $distinct_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		self::assertSame( $stale, $distinct_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		$distinct_remaining = $scopes_prop->getValue( $distinct_lock );
+		self::assertIsArray( $distinct_remaining );
+		self::assertSame( array( (int) $stale, $distinct_fresh ), array_keys( $distinct_remaining ) );
+		self::assertSame( $distinct_scope, $distinct_remaining[ (int) $stale ] );
+		self::assertTrue( $distinct_lock->release( $distinct_fresh ) );
 	}
 
 	#[RunInSeparateProcess]
