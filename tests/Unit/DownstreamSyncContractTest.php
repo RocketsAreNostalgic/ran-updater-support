@@ -67,19 +67,18 @@ final class DownstreamSyncContractTest extends TestCase {
 		}
 	}
 
-	public function test_gitattributes_effectively_exports_runtime_and_shared_fixtures_only(): void {
+	public function test_gitattributes_effectively_exports_runtime_only(): void {
 		$root = dirname( __DIR__, 2 );
 		self::assertTrue( file_exists( $root . '/.git' ), 'Expected a Git checkout to evaluate effective .gitattributes rules.' );
 
 		$exported_paths = array(
 			'src',
-			'tests',
-			'tests/fixtures',
-			'tests/fixtures/source-manifest.php',
-			'tests/fixtures/archive-safety.php',
-			'tests/fixtures/failure-text-corpus.php',
-			'tests/fixtures/path-reasons.php',
-			'tests/fixtures/repository-relative-path.php',
+			'composer.json',
+			'LICENSE',
+			'NOTICE.md',
+			'README.md',
+			'SECURITY.md',
+			'SUPPORT.md',
 		);
 
 		foreach ( self::discover_php_files_under( $root . '/src' ) as $relative ) {
@@ -93,8 +92,7 @@ final class DownstreamSyncContractTest extends TestCase {
 
 		$ignored_paths = array(
 			'docs',
-			'tests/Unit',
-			'tests/fixtures/non-exported-probe.php',
+			'tests',
 			'vendor',
 			'.agents',
 			'.github',
@@ -109,9 +107,20 @@ final class DownstreamSyncContractTest extends TestCase {
 			'.release-please-manifest.json',
 		);
 
+		$no_override_paths = array(
+			'tests/Unit',
+			'tests/fixtures',
+			'tests/fixtures/source-manifest.php',
+			'tests/fixtures/archive-safety.php',
+			'tests/fixtures/failure-text-corpus.php',
+			'tests/fixtures/path-reasons.php',
+			'tests/fixtures/repository-relative-path.php',
+			'tests/fixtures/non-exported-probe.php',
+		);
+
 		$effective = self::resolve_git_export_ignore_attributes(
 			$root,
-			array_merge( $exported_paths, $ignored_paths )
+			array_merge( $exported_paths, $ignored_paths, $no_override_paths )
 		);
 
 		foreach ( $exported_paths as $path ) {
@@ -129,6 +138,15 @@ final class DownstreamSyncContractTest extends TestCase {
 				'set',
 				$effective[ $path ],
 				'Expected ' . $path . ' to be excluded from Packagist archives (export-ignore must be set).'
+			);
+		}
+
+		foreach ( $no_override_paths as $path ) {
+			self::assertArrayHasKey( $path, $effective );
+			self::assertNotSame(
+				'unset',
+				$effective[ $path ],
+				'Expected ' . $path . ' not to re-enable export under /tests (export-ignore must not be unset).'
 			);
 		}
 	}

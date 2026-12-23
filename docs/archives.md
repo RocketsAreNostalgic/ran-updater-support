@@ -74,7 +74,7 @@ foreach ( $raw_entries as $raw ) {
 $collision = ArchiveSafety::collision_failure( $entries ); // null
 ```
 
-**Verify the real stream during extraction too.** ZIP central-directory headers can lie about entry sizes. `ArchiveSafety` rejects bad declared metadata before you inflate anything, but your extractor still must enforce byte limits on the actual decompressed stream.
+**Verify archive consistency and the real stream too.** Always open ZIP archives with `ZipArchive::CHECKCONS | ZipArchive::RDONLY` so archives with mismatched local and central-directory headers fail closed before inspection or extraction. ZIP central-directory headers can also lie about entry sizes: `ArchiveSafety` rejects bad declared metadata before you inflate anything, but your extractor still must enforce byte limits on the actual decompressed stream.
 
 ## Checking entry paths
 
@@ -284,7 +284,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 - Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
 - Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
 - Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.
-- Shared examples for path, entry type, size, and collision rules are in `tests/fixtures/archive-safety.php`.
+- Shared examples for path, entry type, size, and collision rules are in `tests/fixtures/archive-safety.php` (left out of normal Composer dist installs; see [Copying helpers into your own namespace](helpers.md#copying-helpers-into-your-own-namespace) to fetch `tests/` from source).
 
 ## Where next
 
