@@ -30,6 +30,7 @@ tells you what's wrong without repeating the name.
 | A path inside a repository | `InvalidRepositoryPathException`, with `reason()` | `InvalidRepositoryPathException::REASONS` |
 | A package's folder setting | `InvalidArgumentException`. If the path was wrong, the exception above is inside it. | As above |
 | A temporary archive file | `TemporaryArchiveException`, with `reason()` | `TemporaryArchiveException::REASONS` |
+| WordPress's update lock | `WordPressUpdaterLockException`, with `reason()` | `WordPressUpdaterLockException::REASONS` |
 
 `collision_failure()` doesn't say which file caused the problem. If your code needs to
 show the name, take it from the list you passed in, then shorten and escape it.

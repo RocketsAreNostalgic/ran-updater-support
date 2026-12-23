@@ -73,12 +73,12 @@ return array(
 			'bytes'  => 3125,
 		),
 		'WordPressUpdaterLock.php'           => array(
-			'sha256' => '53ae04eabf27041ce5007274eafae1b6b0e4ef65cc2461f52e69e69d515ff278',
-			'bytes'  => 15856,
+			'sha256' => 'e61d388c44e63e19865d51d9cc7733c4955dd1eeccce6b6fed4e441512a2b200',
+			'bytes'  => 17449,
 		),
 		'WordPressUpdaterLockException.php'  => array(
-			'sha256' => 'a049329d3e4801739d63a739bf9ad6bc5311e9a65ef05df78ab56a6daf546dd6',
-			'bytes'  => 2117,
+			'sha256' => '1cd54167725caa96c8fa2558029aca27157783c1cf45ee55a26c1266f79a92c4',
+			'bytes'  => 2120,
 		),
 	),
 );

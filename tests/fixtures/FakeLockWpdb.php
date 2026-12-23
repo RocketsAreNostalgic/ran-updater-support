@@ -22,14 +22,19 @@ class FakeLockWpdb {
 
 	public bool $fail_next = false;
 
-	public bool $block_deletes = false;
+	public bool $fail_next_delete = false;
 
-	public bool $block_inserts = false;
+	public bool $block_deletes = false;
 
 	public ?string $reseed_after_delete = null;
 
+	public int $insert_attempts = 0;
+
 	/** @var ?Closure(self): void */
 	public ?Closure $on_insert_cb = null;
+
+	/** @var ?Closure(self): void */
+	public ?Closure $on_delete_cb = null;
 
 	/** @var array<string, array{sql: string, args: list<string>}> */
 	private array $prepared = array();
@@ -83,7 +88,8 @@ class FakeLockWpdb {
 			return false;
 		}
 		if ( str_starts_with( $entry['sql'], 'INSERT IGNORE' ) ) {
-			if ( $this->block_inserts || isset( $this->rows[ $table ][ $name ] ) ) {
+			++$this->insert_attempts;
+			if ( isset( $this->rows[ $table ][ $name ] ) ) {
 				return 0;
 			}
 			$this->rows[ $table ][ $name ]      = $token;
@@ -94,12 +100,20 @@ class FakeLockWpdb {
 			return 1;
 		}
 		if ( str_starts_with( $entry['sql'], 'DELETE FROM' ) ) {
+			if ( $this->fail_next_delete ) {
+				$this->fail_next_delete = false;
+				$this->last_error       = 'Simulated delete error';
+				return false;
+			}
 			if ( $this->block_deletes || ( $this->rows[ $table ][ $name ] ?? null ) !== $token ) {
 				return 0;
 			}
 			unset( $this->rows[ $table ][ $name ] );
 			if ( null !== $this->reseed_after_delete ) {
 				$this->rows[ $table ][ $name ] = $this->reseed_after_delete;
+			}
+			if ( null !== $this->on_delete_cb ) {
+				( $this->on_delete_cb )( $this );
 			}
 			return 1;
 		}

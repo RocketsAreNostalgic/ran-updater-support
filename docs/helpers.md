@@ -16,7 +16,7 @@ Every class here lives under `RAN\UpdaterSupport\V1` and makes no network reques
 | Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
 | Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
 | Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
-| Coordinate `auto_updater.lock` with exact-token CAS and `core_updater.lock` checks | [WordPressUpdaterLock](#wordpressupdaterlock) |
+| Take WordPress's update lock, and refuse while a WordPress Core upgrade is running | [WordPressUpdaterLock](#wordpressupdaterlock) |
 | Confirm WordPress is configured for the direct filesystem method | [WordPressDirectFilesystem](#wordpressdirectfilesystem) |
 
 ## WordPressHeaders
@@ -163,7 +163,7 @@ All URL, redirect location, and header parameters are annotated with `#[\Sensiti
 
 ## WordPressUpdaterLock
 
-Coordinates WordPress's `auto_updater.lock` row with exact-token compare-and-swap (CAS), multisite main-site table and object-cache scoping, and a `core_updater.lock` guard.
+Takes WordPress's update lock (`auto_updater.lock`) and refuses while a WordPress Core upgrade (`core_updater.lock`) is running.
 
 ```php
 use RAN\UpdaterSupport\V1\WordPressUpdaterLock;
@@ -177,18 +177,29 @@ try {
 }
 ```
 
+**What the lock doesn't stop.** It keeps out WordPress's automatic updates and other code that uses `auto_updater.lock`. It doesn't stop someone updating a plugin or theme by hand, or a WordPress Core upgrade that starts after you have the lock. On multisite, it checks `core_updater.lock` only in the main network's main site options table; a Core upgrade started from another network or a subsite writes its lock to that site's options table instead. The lock expires after an hour, so call `verify()` before you change files in a long job.
+
+Construct with `new WordPressUpdaterLock( ?object $wpdb = null, ?callable $clock = null )` to inject a custom `wpdb`-compatible handle or Unix timestamp clock; both default to `$GLOBALS['wpdb']` and `time()`. On single-site installs, the class preserves `$wpdb->options`; on multisite, it uses the main network's main site options table and refuses if it can't find it.
+
 | Constant / Method | Signature / Value | Contract |
 | --- | --- | --- |
 | `OPTION_NAME` / `CORE_OPTION_NAME` | `'auto_updater.lock'` / `'core_updater.lock'` | Option names read or written in the canonical options table. |
 | `TIMEOUT` / `CORE_TIMEOUT` | `3600` / `900` | Lock lifetimes in seconds (1 hour for `auto_updater.lock`, 15 minutes for `core_updater.lock`, matching WordPress Core). |
 | `token_timestamp()` | `WordPressUpdaterLock::token_timestamp( mixed $token ): ?int` | Parses a positive WordPress integer timestamp or 27-digit fractional RAN token without float coercion or overflow; rejects `'0'`, leading zeros, negative values, and non-strings. |
-| `is_live_token()` | `WordPressUpdaterLock::is_live_token( mixed $token, ?int $now = null, int $timeout = 3600 ): bool` | Returns `true` when `$token` is valid and newer than `$now - $timeout`. |
+| `is_live_token()` | `WordPressUpdaterLock::is_live_token( mixed $token, ?int $now = null, int $timeout = 3600 ): bool` | Returns `true` when `$token` is valid and newer than `$now - $timeout`. Throws `InvalidArgumentException` when `$timeout` isn't positive. |
 | `acquire()` | `$lock->acquire(): string` | Refuses acquisition when an unexpired or malformed `core_updater.lock` row is present, inserts a unique fractional `auto_updater.lock` row (`autoload = 'off'`), reclaims only valid expired `auto_updater.lock` rows via exact-token delete, and re-checks `core_updater.lock` after insert (rolling back on conflict). Never deletes `core_updater.lock`. |
-| `release()` | `$lock->release( string $token ): bool` | Deletes `auto_updater.lock` only when `CAST(option_value AS BINARY)` matches `$token` in the token's recorded scope, then clears `auto_updater.lock` and `notoptions` from that site's object cache. |
+| `release()` | `$lock->release( string $token ): bool` | Deletes `auto_updater.lock` only when `CAST(option_value AS BINARY)` matches `$token` in the token's recorded scope, then clears `auto_updater.lock` and `notoptions` from that site's object cache. Returns `true` if it removed your lock, and `false` if the stored lock was no longer yours. |
 | `verify()` | `$lock->verify( string $token ): bool` | Confirms `$token` is unexpired and byte-equal to the stored row in its scope. |
 | `current_token()` | `$lock->current_token(): ?string` | Returns the active unexpired `auto_updater.lock` token, or `null` when absent, expired, or invalid. |
 
-Errors throw `WordPressUpdaterLockException` with a fixed message and a closed `reason()` (`'lock_held'`, `'lock_token_invalid'`, `'lock_stale_release_failed'`, `'lock_stale_reinsert_failed'`, or `'lock_storage'`). Only `'lock_storage'` marks `is_ambiguous() === true`. On single-site installs, the class preserves `$wpdb->options`; on multisite, it resolves the main network's main site via `get_main_site_id()` (failing closed if unavailable) and checks `method_exists( $wp_object_cache, 'switch_to_blog' )` before calling `wp_cache_switch_to_blog()`, falling back to `switch_to_blog()` / `restore_current_blog()`.
+Errors throw `WordPressUpdaterLockException` with a fixed message and a closed `reason()` from `WordPressUpdaterLockException::REASONS`:
+
+| Reason | Meaning and what to do |
+| --- | --- |
+| `lock_held` | `auto_updater.lock` or `core_updater.lock` is in use. Try again later. |
+| `lock_token_invalid` | One of those rows holds a value this class can't read. It's never removed automatically, so waiting won't help. After checking that no update is running, delete the bad option. |
+| `lock_stale_release_failed` / `lock_stale_reinsert_failed` | An expired lock couldn't be replaced. Try again. |
+| `lock_storage` | The database or cache failed, so the lock may or may not have been written or removed (`is_ambiguous()` is `true`). Don't start the update. If a row was left behind, it expires after an hour. |
 
 ## WordPressDirectFilesystem
 
@@ -200,10 +211,12 @@ use RAN\UpdaterSupport\V1\WordPressDirectFilesystem;
 $ready = WordPressDirectFilesystem::is_available( require_wordpress: true, memoize_method: true );
 ```
 
+`true` means WordPress would use direct access for `wp-content`. It doesn't prove that a particular plugin or theme folder is writable.
+
 | Method | Signature | Contract |
 | --- | --- | --- |
 | `is_direct_instance()` | `WordPressDirectFilesystem::is_direct_instance( mixed $filesystem ): bool` | Returns `true` only for a `WP_Filesystem_Direct` object whose `$method` is `''` or `'direct'`. |
-| `is_available()` | `WordPressDirectFilesystem::is_available( bool $require_wordpress = true, bool $memoize_method = false, bool $allow_fallback_without_probe = false ): bool` | Fails closed if `FS_METHOD` is defined to a non-direct value, if `$GLOBALS['wp_filesystem']` is set to a non-direct instance, or if `get_filesystem_method()` returns anything other than `'direct'`. Loads `ABSPATH/wp-admin/includes/file.php` when needed and optionally memoizes `get_filesystem_method()` per request. |
+| `is_available()` | `WordPressDirectFilesystem::is_available( bool $require_wordpress = true, bool $memoize_method = false, bool $allow_fallback_without_probe = false ): bool` | Fails closed if `FS_METHOD` is defined to a non-direct value, if `$GLOBALS['wp_filesystem']` is set to a non-direct instance, or if `get_filesystem_method()` returns anything other than `'direct'`. Loads `ABSPATH/wp-admin/includes/file.php` when needed and optionally memoizes `get_filesystem_method()` per request. When `get_filesystem_method()` is absent, `require_wordpress: false` returns `true` (if no non-direct `FS_METHOD` or `$wp_filesystem` is set), while `allow_fallback_without_probe: true` accepts explicit `FS_METHOD === 'direct'` or an initialized direct `$wp_filesystem` global. |
 | `reset_cache()` | `WordPressDirectFilesystem::reset_cache(): void` | Clears the per-request `get_filesystem_method()` memoization cache (intended for isolated tests). |
 
 ## Copying helpers into your own namespace

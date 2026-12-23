@@ -102,4 +102,33 @@ final class WordPressDirectFilesystemTest extends TestCase {
 			)
 		);
 	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_loads_wp_admin_file_php_from_abspath_when_probe_missing(): void {
+		$root      = sys_get_temp_dir() . '/ran-updater-support-fs-' . bin2hex( random_bytes( 8 ) );
+		$admin_dir = $root . '/wp-admin/includes';
+		$file      = $admin_dir . '/file.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp WordPress admin path for require_once proof.
+		self::assertTrue( mkdir( $admin_dir, 0700, true ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated get_filesystem_method() test double.
+		self::assertNotFalse( file_put_contents( $file, "<?php\nfunction get_filesystem_method(): string { return 'direct'; }\n" ) );
+
+		try {
+			self::assertFalse( function_exists( 'get_filesystem_method' ) );
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Models WordPress core ABSPATH constant.
+			define( 'ABSPATH', $root . '/' );
+			self::assertTrue( WordPressDirectFilesystem::is_available( require_wordpress: true, memoize_method: false ) );
+			self::assertTrue( function_exists( 'get_filesystem_method' ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp fixture file.
+			@unlink( $file );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp directories.
+			@rmdir( $admin_dir );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp directories.
+			@rmdir( $root . '/wp-admin' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp directories.
+			@rmdir( $root );
+		}
+	}
 }

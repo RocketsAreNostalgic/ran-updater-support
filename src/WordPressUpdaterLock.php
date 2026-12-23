@@ -125,6 +125,9 @@ class WordPressUpdaterLock {
 				$stale_failure = 'lock_stale_release_failed';
 				continue;
 			}
+			if ( ( $this->acquired_scopes[ $stored ] ?? null ) === $scope ) {
+				unset( $this->acquired_scopes[ $stored ] );
+			}
 			$this->assert_core_updater_idle( $scope, $now );
 			if ( $this->insert( $token, $scope ) ) {
 				return $this->confirm_core_updater_idle_after_insert( $token, $scope, $now );
@@ -278,16 +281,57 @@ class WordPressUpdaterLock {
 	 * @phpstan-impure
 	 */
 	private function insert( string $token, array $scope ): bool {
-		$result   = $this->run_database_query(
+		$result = $this->run_database_query(
 			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
 				? $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)', $scope['table'], self::OPTION_NAME, $token, 'off' ) )
 				: self::fail( 'lock_storage' )
 		);
-		$inserted = $this->changed_row( $result, $scope['site_id'] );
-		if ( $inserted ) {
-			$this->acquired_scopes[ $token ] = $scope;
+		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
+			self::fail( 'lock_storage' );
 		}
-		return $inserted;
+		$this->assert_database();
+		if ( 0 === $result ) {
+			return false;
+		}
+		$this->acquired_scopes[ $token ] = $scope;
+		if ( function_exists( 'wp_cache_delete' ) ) {
+			try {
+				$this->run_database_query(
+					static function () use ( $scope ): void {
+						self::clear_option_cache( $scope['site_id'] );
+					}
+				);
+			} catch ( Throwable $cache_failure ) {
+				$this->rollback_inserted_token( $token, $scope );
+				if ( $cache_failure instanceof WordPressUpdaterLockException && $cache_failure->is_ambiguous() ) {
+					throw $cache_failure;
+				}
+				self::fail( 'lock_storage', $cache_failure );
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Best-effort DB-only exact-token rollback when post-insert cache invalidation throws.
+	 *
+	 * @param array{table: string, site_id: ?int} $scope
+	 */
+	private function rollback_inserted_token( string $token, array $scope ): void {
+		try {
+			$deleted = $this->run_database_query(
+				static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
+					? $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $scope['table'], self::OPTION_NAME, $token ) )
+					: self::fail( 'lock_storage' )
+			);
+			if ( is_int( $deleted ) && ( 0 === $deleted || 1 === $deleted ) ) {
+				$this->assert_database();
+				unset( $this->acquired_scopes[ $token ] );
+			}
+		} catch ( Throwable ) {
+			// Retain scope for caller awareness; the original lock_storage exception will be rethrown.
+			return;
+		}
 	}
 
 	private function changed_row( mixed $result, ?int $site_id ): bool {

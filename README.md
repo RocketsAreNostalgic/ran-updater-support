@@ -62,7 +62,7 @@ ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstr
 
 - **Unpacking the ZIP.** It checks the details you pass in. Your code still has to unpack the files, limit how much data comes out, and check where each file goes.
 - **Escaping.** It drops text that looks like a secret, but it can't catch every one. Use a fixed message where you can, and always escape what you show.
-- **Installing and upgrading.** The lock helper only manages WordPress's `auto_updater.lock` row and its option cache; the library never unpacks, installs, or modifies plugin, theme, or core files.
+- **Installing and updating.** It never installs or changes plugins, themes, or WordPress itself. The lock helper only adds and removes WordPress's `auto_updater.lock` option and clears its cached copy.
 
 ## Where next
 

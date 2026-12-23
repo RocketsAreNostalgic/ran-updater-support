@@ -28,7 +28,7 @@ final class WordPressUpdaterLockException extends RuntimeException {
 
 	private const MESSAGES = array(
 		'lock_held'                  => 'WordPress updater is already running.',
-		'lock_token_invalid'         => 'WordPress updater is already running.',
+		'lock_token_invalid'         => 'WordPress updater lock value is invalid.',
 		'lock_stale_release_failed'  => 'WordPress updater is already running.',
 		'lock_stale_reinsert_failed' => 'WordPress updater is already running.',
 		'lock_storage'               => 'WordPress updater database is unavailable.',

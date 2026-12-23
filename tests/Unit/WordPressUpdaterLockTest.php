@@ -12,6 +12,8 @@ use RAN\UpdaterSupport\V1\Tests\Fixtures\FakeLockPrefixWpdb;
 use RAN\UpdaterSupport\V1\Tests\Fixtures\FakeLockWpdb;
 use RAN\UpdaterSupport\V1\WordPressUpdaterLock;
 use RAN\UpdaterSupport\V1\WordPressUpdaterLockException;
+use ReflectionProperty;
+use RuntimeException;
 use stdClass;
 
 require_once dirname( __DIR__ ) . '/fixtures/FakeLockWpdb.php';
@@ -91,18 +93,20 @@ final class WordPressUpdaterLockTest extends TestCase {
 	public function test_core_updater_lock_blocks_live_or_corrupt_and_ignores_expired_without_deleting(): void {
 		$now = 1_700_000_000;
 
-		// Live core_updater.lock (< 900s) blocks acquisition with lock_held and never writes auto_updater.lock.
+		// Live core_updater.lock (< 900s) blocks acquisition BEFORE any INSERT attempt and never writes auto_updater.lock.
 		$live_db = new FakeLockWpdb( 'wp_options', 'wp_' );
 		$live_db->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = (string) ( $now - 899 );
 		$live_lock = new WordPressUpdaterLock( $live_db, static fn (): int => $now );
 		self::assertSame( 'lock_held', $this->capture_reason( static fn (): string => $live_lock->acquire() ) );
+		self::assertSame( 0, $live_db->insert_attempts );
 		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $live_db->rows['wp_options'] );
 
-		// Corrupt core_updater.lock fails closed with lock_token_invalid and is never deleted.
+		// Corrupt core_updater.lock fails closed with lock_token_invalid (distinct message) and is never deleted.
 		$corrupt_db = new FakeLockWpdb( 'wp_options', 'wp_' );
 		$corrupt_db->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = 'corrupt';
 		$corrupt_lock = new WordPressUpdaterLock( $corrupt_db, static fn (): int => $now );
 		self::assertSame( 'lock_token_invalid', $this->capture_reason( static fn (): string => $corrupt_lock->acquire() ) );
+		self::assertSame( 0, $corrupt_db->insert_attempts );
 		self::assertSame( 'corrupt', $corrupt_db->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] );
 
 		// Expired core_updater.lock (>= 900s) allows acquisition and is NOT deleted by WordPressUpdaterLock.
@@ -115,6 +119,17 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( $expired_token, $expired_db->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] );
 		self::assertTrue( $expired_lock->release( $token ) );
 
+		// Core lock appearing right after reclaiming a stale auto_updater.lock aborts BEFORE re-insert.
+		$reclaim_core_db = new FakeLockWpdb( 'wp_options', 'wp_' );
+		$reclaim_core_db->rows['wp_options'][ WordPressUpdaterLock::OPTION_NAME ] = (string) ( $now - WordPressUpdaterLock::TIMEOUT );
+		$reclaim_core_db->on_delete_cb = static function ( FakeLockWpdb $database ) use ( $now ): void {
+			$database->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = (string) $now;
+		};
+		$reclaim_core_lock             = new WordPressUpdaterLock( $reclaim_core_db, static fn (): int => $now );
+		self::assertSame( 'lock_held', $this->capture_reason( static fn (): string => $reclaim_core_lock->acquire() ) );
+		self::assertSame( 1, $reclaim_core_db->insert_attempts );
+		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $reclaim_core_db->rows['wp_options'] );
+
 		// Concurrent core_updater.lock appearing right after INSERT rolls back auto_updater.lock immediately.
 		$race_db               = new FakeLockWpdb( 'wp_options', 'wp_' );
 		$race_db->on_insert_cb = static function ( FakeLockWpdb $database ) use ( $now ): void {
@@ -124,6 +139,24 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( 'lock_held', $this->capture_reason( static fn (): string => $race_lock->acquire() ) );
 		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $race_db->rows['wp_options'] );
 		self::assertSame( (string) $now, $race_db->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] );
+
+		// If the post-insert rollback returns false (lock row already vanished or changed), report ambiguous lock_storage.
+		$rollback_false_db                = new FakeLockWpdb( 'wp_options', 'wp_' );
+		$rollback_false_db->block_deletes = true;
+		$rollback_false_db->on_insert_cb  = static function ( FakeLockWpdb $database ) use ( $now ): void {
+			$database->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = (string) $now;
+		};
+		$rollback_false_lock              = new WordPressUpdaterLock( $rollback_false_db, static fn (): int => $now );
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $rollback_false_lock->acquire(), true ) );
+
+		// If the post-insert rollback throws a storage error, report ambiguous lock_storage rather than lock_held.
+		$rollback_throw_db                   = new FakeLockWpdb( 'wp_options', 'wp_' );
+		$rollback_throw_db->fail_next_delete = true;
+		$rollback_throw_db->on_insert_cb     = static function ( FakeLockWpdb $database ) use ( $now ): void {
+			$database->rows['wp_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = (string) $now;
+		};
+		$rollback_throw_lock                 = new WordPressUpdaterLock( $rollback_throw_db, static fn (): int => $now );
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $rollback_throw_lock->acquire(), true ) );
 	}
 
 	public function test_stale_reclaim_and_distinct_failure_reasons(): void {
@@ -293,6 +326,106 @@ final class WordPressUpdaterLockTest extends TestCase {
 			self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $bad_ms_lock->acquire(), true ), $label );
 			self::assertSame( array(), $bad_ms_db->queried_tables, $label );
 		}
+
+		// 4. Throwing get_main_network_id() fails closed as lock_storage without touching any table.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'       => true,
+			'blog_id'         => 2,
+			'cache_blog_id'   => 2,
+			'network_failure' => new RuntimeException( 'Network lookup failed.' ),
+		);
+		$net_err_db                                     = new FakeLockPrefixWpdb( 'wp_2_options', 'wp_' );
+		$net_err_lock                                   = new WordPressUpdaterLock( $net_err_db, static fn (): int => $now );
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $net_err_lock->acquire(), true ) );
+		self::assertSame( array(), $net_err_db->queried_tables );
+
+		// 5. Cache failure during acquire() rolls back the inserted row and restores cache scope so the lock is not stranded.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'     => true,
+			'blog_id'       => 3,
+			'cache_blog_id' => 3,
+			'main_network'  => 1,
+			'main_sites'    => array( 1 => 5 ),
+			'deleted'       => array(),
+			'events'        => array(),
+			'cache_failure' => new RuntimeException( 'Object cache down.' ),
+		);
+		$cache_db                                       = new FakeLockPrefixWpdb( 'wp_3_options', 'wp_' );
+		$cache_lock                                     = new WordPressUpdaterLock( $cache_db, static fn (): int => $now );
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $cache_lock->acquire(), true ) );
+		self::assertSame( 3, $GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] );
+		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $cache_db->rows['wp_5_options'] ?? array() );
+		$recovered = $cache_lock->acquire();
+		self::assertSame( $recovered, $cache_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] ?? null );
+		self::assertTrue( $cache_lock->release( $recovered ) );
+
+		// 6. Failed release() preserves the pinned scope so a subsequent retry still clears the acquired table after a network switch.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'     => true,
+			'blog_id'       => 2,
+			'cache_blog_id' => 2,
+			'main_network'  => 1,
+			'main_sites'    => array(
+				1 => 5,
+				2 => 7,
+			),
+			'deleted'       => array(),
+			'events'        => array(),
+		);
+		$retry_db                                       = new FakeLockPrefixWpdb( 'wp_2_options', 'wp_' );
+		$retry_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] = (string) $now;
+		$retry_lock   = new WordPressUpdaterLock( $retry_db, static fn (): int => $now );
+		$pinned_token = $retry_lock->acquire();
+		$GLOBALS['ran_updater_support_test_lock_state']['main_network']  = 2;
+		$GLOBALS['ran_updater_support_test_lock_state']['blog_id']       = 3;
+		$GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] = 3;
+		$retry_db->fail_next_delete                                      = true;
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): bool => $retry_lock->release( $pinned_token ), true ) );
+		self::assertSame( $pinned_token, $retry_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		self::assertTrue( $retry_lock->release( $pinned_token ) );
+		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $retry_db->rows['wp_5_options'] );
+		self::assertSame( (string) $now, $retry_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+
+		// 7. Stale takeover stays bound to the read table even if an overridden release() switches networks, and reclaims own expired scope cleanly.
+		$stale = (string) ( $now - WordPressUpdaterLock::TIMEOUT );
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'     => true,
+			'blog_id'       => 2,
+			'cache_blog_id' => 2,
+			'main_network'  => 1,
+			'main_sites'    => array(
+				1 => 5,
+				2 => 7,
+			),
+			'deleted'       => array(),
+			'events'        => array(),
+		);
+		$stale_db                                       = new FakeLockPrefixWpdb( 'wp_2_options', 'wp_' );
+		$stale_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] = $stale;
+		$stale_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] = $stale;
+		$override_lock = new class( $stale_db, static fn (): int => $now ) extends WordPressUpdaterLock {
+			public function release( string $token ): bool {
+				$GLOBALS['ran_updater_support_test_lock_state']['main_network'] = 2;
+				return parent::release( $token );
+			}
+		};
+		$scopes_prop   = new ReflectionProperty( WordPressUpdaterLock::class, 'acquired_scopes' );
+		$scopes_prop->setValue(
+			$override_lock,
+			array(
+				$stale => array(
+					'table'   => 'wp_5_options',
+					'site_id' => 5,
+				),
+			)
+		);
+		$fresh_token = $override_lock->acquire();
+		self::assertSame( $fresh_token, $stale_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		self::assertSame( $stale, $stale_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		$remaining_scopes = $scopes_prop->getValue( $override_lock );
+		self::assertIsArray( $remaining_scopes );
+		self::assertSame( array( $fresh_token ), array_keys( $remaining_scopes ) );
+		self::assertTrue( $override_lock->release( $fresh_token ) );
 	}
 
 	#[RunInSeparateProcess]
