@@ -75,8 +75,9 @@ final class ZipArchiveInspector {
 			$failure = 'zip_file_missing';
 			return null;
 		}
-		$zip    = new ZipArchive();
-		$opened = $zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY );
+		$zip = new ZipArchive();
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Suppress open_basedir or filesystem warnings that can expose local archive paths; fail closed on non-true return codes.
+		$opened = @$zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY );
 		if ( true !== $opened ) {
 			$failure = match ( $opened ) {
 				ZipArchive::ER_NOZIP  => 'zip_not_archive',

@@ -48,6 +48,9 @@ final class ZipArchiveInspectorTest extends TestCase {
 		$zip     = ZipArchiveInspector::open_checked( $valid, $failure );
 		self::assertInstanceOf( ZipArchive::class, $zip );
 		self::assertNull( $failure );
+		// RDONLY must prevent mutation on the opened handle.
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Libzip may warn when refusing writes on RDONLY handles.
+		self::assertFalse( @$zip->addFromString( 'pkg/mutated.txt', 'no' ) );
 		$zip->close();
 		self::assertNull( ZipArchiveInspector::verify_readable( $valid ) );
 
@@ -144,7 +147,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertSame( 'path_collision', $dup_res['code'] );
 		self::assertSame( 'path_duplicate', $dup_res['detail'] );
 
-		// File used as parent directory rejected.
+		// File used as parent directory rejected (ASCII and UTF-8 case-folded).
 		$parent_res = $this->scan_file(
 			$this->create_zip(
 				'parent.zip',
@@ -158,6 +161,22 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertFalse( $parent_res['ok'] );
 		self::assertSame( 'path_collision', $parent_res['code'] );
 		self::assertSame( 'file_parent_collision', $parent_res['detail'] );
+
+		$utf8_parent_res = $this->scan_file(
+			$this->create_zip(
+				'utf8-parent.zip',
+				array(
+					'pkg/É'   => 'file',
+					'pkg/é/f' => 'x',
+				)
+			),
+			1024,
+			null,
+			true
+		);
+		self::assertFalse( $utf8_parent_res['ok'] );
+		self::assertSame( 'path_collision', $utf8_parent_res['code'] );
+		self::assertSame( 'file_parent_collision', $utf8_parent_res['detail'] );
 
 		// Multiple roots rejected.
 		$multi_res = $this->scan_file(
@@ -213,11 +232,51 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertSame( 'expanded_limit', $bomb_res['code'] );
 		self::assertSame( 'entry_compression_ratio', $bomb_res['detail'] );
 
-		// Aggregate expanded-size cap rejected before decompression.
+		// Aggregate expanded-size cap rejected before decompression (both single-entry and cumulative across entries).
 		$cap_res = $this->scan_file( $this->create_zip( 'cap.zip', array( 'pkg/a.txt' => str_repeat( 'x', 200 ) ) ), 100 );
 		self::assertFalse( $cap_res['ok'] );
 		self::assertSame( 'expanded_limit', $cap_res['code'] );
 		self::assertSame( 'archive_expanded_limit', $cap_res['detail'] );
+
+		$cum_res = $this->scan_file(
+			$this->create_zip(
+				'cumulative.zip',
+				array(
+					'pkg/a.txt' => str_repeat( 'a', 60 ),
+					'pkg/b.txt' => str_repeat( 'b', 60 ),
+				)
+			),
+			100
+		);
+		self::assertFalse( $cum_res['ok'] );
+		self::assertSame( 'expanded_limit', $cum_res['code'] );
+		self::assertSame( 'archive_expanded_limit', $cum_res['detail'] );
+
+		// Entry count limit (> 10,000 entries) fails closed as archive_entry_limit.
+		$many_path = $this->dir . '/many.zip';
+		$many_zip  = new ZipArchive();
+		self::assertTrue( true === $many_zip->open( $many_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		for ( $i = 0; $i < 10001; ++$i ) {
+			$many_zip->addFromString( 'pkg/f' . $i, '' );
+		}
+		$many_zip->close();
+		$many_res = $this->scan_file( $many_path, 1024 * 1024 );
+		self::assertFalse( $many_res['ok'] );
+		self::assertSame( 'archive_entry_limit', $many_res['code'] );
+		self::assertSame( 'archive_entry_limit', $many_res['detail'] );
+
+		// Encrypted entry fails closed under entry_encrypted.
+		$enc_path = $this->dir . '/encrypted.zip';
+		$enc_zip  = new ZipArchive();
+		self::assertTrue( true === $enc_zip->open( $enc_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		$enc_zip->addFromString( 'pkg/secret.txt', 'classified' );
+		$enc_method = ZipArchive::isEncryptionMethodSupported( ZipArchive::EM_AES_256 ) ? ZipArchive::EM_AES_256 : ZipArchive::EM_TRAD_PKWARE;
+		self::assertTrue( $enc_zip->setEncryptionName( 'pkg/secret.txt', $enc_method, 'passphrase' ) );
+		$enc_zip->close();
+		$enc_res = $this->scan_file( $enc_path, 1024 * 1024 );
+		self::assertFalse( $enc_res['ok'] );
+		self::assertSame( 'entry_encrypted', $enc_res['code'] );
+		self::assertSame( 'entry_encrypted', $enc_res['detail'] );
 	}
 
 	public function test_stream_entry_verifies_exact_size_crc_prefix_capture_and_corruption(): void {
@@ -256,10 +315,15 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertFalse( $over_max['ok'] );
 		self::assertSame( 'archive_expanded_limit', $over_max['reason'] );
 
-		// Lying declared size (smaller than actual bytes) stops immediately and returns archive_corrupt.
-		$short_claim = ZipArchiveInspector::stream_entry( $zip, $scan['entries'][1]['index'], 0, null, 1024 * 1024 );
+		// Lying declared size (smaller than actual bytes) stops immediately with archive_corrupt before hitting maximum_bytes.
+		$short_claim = ZipArchiveInspector::stream_entry( $zip, $scan['entries'][1]['index'], 0, null, 100 );
 		self::assertFalse( $short_claim['ok'] );
 		self::assertSame( 'archive_corrupt', $short_claim['reason'] );
+
+		// Short stream (actual bytes fewer than declared expected_size, without CRC) fails closed as archive_corrupt.
+		$truncated_claim = ZipArchiveInspector::stream_entry( $zip, $scan['entries'][1]['index'], $scan['entries'][1]['size'] + 1, null, 1024 * 1024 );
+		self::assertFalse( $truncated_claim['ok'] );
+		self::assertSame( 'archive_corrupt', $truncated_claim['reason'] );
 
 		// Corrupt entry stream (patched local + central CRC to pass CHECKCONS while failing actual inflate CRC).
 		$zip->close();

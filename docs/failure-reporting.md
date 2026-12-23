@@ -27,6 +27,9 @@ tells you what's wrong without repeating the name.
 | An empty archive, or too many entries | `entry_count_failure()` | `ArchiveSafety::ENTRY_COUNT_FAILURES` |
 | An entry's size or compression | `entry_size_failure()` | `ArchiveSafety::ENTRY_SIZE_FAILURES` |
 | Encryption, unreadable details, or the total size | `entry_policy_failure()`, which also checks size | `ArchiveSafety::ENTRY_POLICY_FAILURES` |
+| Opening a local ZIP with `CHECKCONS \| RDONLY` | `ZipArchiveInspector::open_checked()` (`&$failure`) or `verify_readable()` | `ZipArchiveInspector::OPEN_FAILURES` |
+| Scanning a local ZIP inventory | `ZipArchiveInspector::scan_inventory()` (`code` and `detail`) | `ZipArchiveInspector::SCAN_FAILURES`, `ZipArchiveInspector::ROOT_DETAILS` |
+| Streaming a local ZIP entry | `ZipArchiveInspector::stream_entry()` (`reason`) | `ZipArchiveInspector::STREAM_FAILURES` |
 | A path inside a repository | `InvalidRepositoryPathException`, with `reason()` | `InvalidRepositoryPathException::REASONS` |
 | A package's folder setting | `InvalidArgumentException`. If the path was wrong, the exception above is inside it. | As above |
 | A temporary archive file | `TemporaryArchiveException`, with `reason()` | `TemporaryArchiveException::REASONS` |

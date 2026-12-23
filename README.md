@@ -56,11 +56,11 @@ The package isn't on Packagist yet, so add its GitHub repository to your `compos
 
 Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Pin an exact version while the package is in beta, because beta releases can change behavior.
 
-ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstring` and `ext-intl` too: `collision_key()` returns `null` for paths it can't compare safely without them.
+ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstring` and `ext-intl` too: `collision_key()` returns `null` for paths it can't compare safely without them. `ZipArchiveInspector` requires `ext-zip`.
 
 ## What does it leave to you?
 
-- **Unpacking the ZIP.** `ArchiveSafety` and `ZipArchiveInspector` check archive structure, metadata, and decompressed streams, but never extract files. Your code still has to unpack the files and check where each file goes.
+- **Unpacking the ZIP.** `ArchiveSafety` checks the details you pass in. `ZipArchiveInspector` opens the ZIP and can check each file's real size as it reads it. Neither one unpacks files. Your code still has to do that, check where each file goes, and limit how much data comes out.
 - **Escaping.** It drops text that looks like a secret, but it can't catch every one. Use a fixed message where you can, and always escape what you show.
 - **Installing and updating.** It never installs or changes plugins, themes, or WordPress itself. The lock helper only adds and removes WordPress's `auto_updater.lock` option and clears its cached copy.
 
