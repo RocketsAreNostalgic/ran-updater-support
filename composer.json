@@ -29,7 +29,8 @@
   },
   "suggest": {
     "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII paths that need Unicode normalization, such as combining accents.",
-    "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths."
+    "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths.",
+    "ext-zip": "Required by ZipArchiveInspector to open, scan, and stream local ZIP archives."
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",

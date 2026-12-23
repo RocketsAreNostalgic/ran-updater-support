@@ -231,6 +231,6 @@ This shows that your copy matches the version you installed. It doesn't tell you
 
 ## Where next
 
-- [Archives](archives.md): `ArchiveSafety` and `TemporaryArchive` for ZIP validation and custody.
+- [Archives](archives.md): `ArchiveSafety`, `ZipArchiveInspector`, and `TemporaryArchive` for ZIP validation, checked inspection, and custody.
 - [Package folders](package-folders.md): `PackageDirectory` and `RepositoryRelativePath`.
 - [Failure text](failure-text.md): screen failure messages before displaying or logging them.

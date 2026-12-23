@@ -8,11 +8,13 @@ require_once dirname( __DIR__ ) . '/src/ArchiveSafety.php';
 require_once dirname( __DIR__ ) . '/src/InvalidRepositoryPathException.php';
 require_once dirname( __DIR__ ) . '/src/RepositoryRelativePath.php';
 require_once dirname( __DIR__ ) . '/src/TemporaryArchiveException.php';
+require_once dirname( __DIR__ ) . '/src/ZipArchiveInspector.php';
 
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\InvalidRepositoryPathException;
 use RAN\UpdaterSupport\V1\RepositoryRelativePath;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
+use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 
 $fixture = require __DIR__ . '/fixtures/archive-safety.php';
 foreach ( $fixture['paths'] as $name => $case ) {
@@ -580,7 +582,11 @@ foreach (
 		ArchiveSafety::COLLISION_FAILURES,
 		ArchiveSafety::COLLISION_KEY_FAILURES,
 		InvalidRepositoryPathException::REASONS,
-		TemporaryArchiveException::REASONS
+		TemporaryArchiveException::REASONS,
+		ZipArchiveInspector::OPEN_FAILURES,
+		ZipArchiveInspector::SCAN_FAILURES,
+		ZipArchiveInspector::ROOT_DETAILS,
+		ZipArchiveInspector::STREAM_FAILURES
 	) as $identifier
 ) {
 	if ( 1 !== preg_match( '/\A[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)+\z/', $identifier ) ) {

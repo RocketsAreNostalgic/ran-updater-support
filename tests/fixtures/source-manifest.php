@@ -80,5 +80,9 @@ return array(
 			'sha256' => '1cd54167725caa96c8fa2558029aca27157783c1cf45ee55a26c1266f79a92c4',
 			'bytes'  => 2120,
 		),
+		'ZipArchiveInspector.php'            => array(
+			'sha256' => '3d59f4f90315870edcb81ae9f3ee54f86ba37fbca6a6c7f7ece74db0a500981d',
+			'bytes'  => 12054,
+		),
 	),
 );
