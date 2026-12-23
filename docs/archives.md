@@ -74,7 +74,7 @@ foreach ( $raw_entries as $raw ) {
 $collision = ArchiveSafety::collision_failure( $entries ); // null
 ```
 
-**Verify the real stream during extraction too.** ZIP central-directory headers can lie about entry sizes. `ArchiveSafety` rejects bad declared metadata before you inflate anything, but your extractor still must enforce byte limits on the actual decompressed stream.
+**Verify archive consistency and the real stream too.** Always open ZIP archives with `ZipArchive::CHECKCONS | ZipArchive::RDONLY` so archives with mismatched local and central-directory headers fail closed before inspection or extraction. ZIP central-directory headers can also lie about entry sizes: `ArchiveSafety` rejects bad declared metadata before you inflate anything, but your extractor still must enforce byte limits on the actual decompressed stream.
 
 ## Checking entry paths
 

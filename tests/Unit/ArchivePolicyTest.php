@@ -294,22 +294,49 @@ final class ArchivePolicyTest extends TestCase {
 		self::assertSame( 'utf8_normalization_failed', $bad_reason );
 	}
 
-	public function test_gitattributes_retains_runtime_and_shared_contract_fixtures_only(): void {
+	public function test_checkcons_rejects_mismatched_local_and_central_headers(): void {
+		if ( ! class_exists( ZipArchive::class ) ) {
+			self::markTestSkipped( 'The optional ZIP extension is unavailable.' );
+		}
+		$fixture = require dirname( __DIR__ ) . '/fixtures/archive-safety.php';
+		$case    = $fixture['polyglot_zip'];
+		$path    = tempnam( sys_get_temp_dir(), 'ran-polyglot-' );
+		self::assertIsString( $path );
+
+		try {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write temporary ZIP fixture for CHECKCONS contract test.
+			self::assertNotFalse( file_put_contents( $path, $case['bytes'] ) );
+
+			$zip = new ZipArchive();
+			self::assertTrue( $zip->open( $path, ZipArchive::RDONLY ) );
+			try {
+				$name = $zip->getNameIndex( 0, ZipArchive::FL_UNCHANGED );
+				self::assertIsString( $name );
+				self::assertSame( $case['central_name'], $name );
+				self::assertNull( ArchiveSafety::path_failure( $name ) );
+			} finally {
+				$zip->close();
+			}
+
+			self::assertSame( 'component_reserved_name', ArchiveSafety::path_failure( $case['local_name'] ) );
+			self::assertSame( ZipArchive::ER_INCONS, $zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY ) );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the plain temporary ZIP fixture.
+			unlink( $path );
+		}
+	}
+
+	public function test_gitattributes_excludes_tests_and_docs_from_dist_exports(): void {
 		$root = dirname( __DIR__, 2 );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect repository export rules.
 		$attributes = file_get_contents( $root . '/.gitattributes' );
 		self::assertIsString( $attributes );
 		foreach ( array(
 			'/docs export-ignore',
-			'/tests/* export-ignore',
-			'/tests/fixtures -export-ignore',
-			'/tests/fixtures/* export-ignore',
-			'/tests/fixtures/archive-safety.php -export-ignore',
-			'/tests/fixtures/failure-text-corpus.php -export-ignore',
-			'/tests/fixtures/path-reasons.php -export-ignore',
-			'/tests/fixtures/repository-relative-path.php -export-ignore',
+			'/tests export-ignore',
 		) as $rule ) {
 			self::assertStringContainsString( $rule, $attributes );
 		}
+		self::assertStringNotContainsString( '-export-ignore', $attributes );
 	}
 }

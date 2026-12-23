@@ -146,7 +146,7 @@ It returns `$text` only when it is **exactly** 40 or 64 lowercase hex characters
 | `identifiers` | Returned unchanged by `identifier()`. |
 | `not_identifiers` | Dropped by `identifier()`. |
 
-Consumers load this fixture in their own test suites and assert all six maps against their copy of `FailureText`. Run `composer test:failure-text` for the corpus and deterministic property tests, and `composer test:failure-text-mutation` to confirm every rule and guard is still covered by the corpus.
+Consumers load this fixture in their own test suites (from a Git checkout or Composer source install; `tests/` is excluded from Packagist dist archives via `.gitattributes`) and assert all six maps against their copy of `FailureText`. Run `composer test:failure-text` for the corpus and deterministic property tests, and `composer test:failure-text-mutation` to confirm every rule and guard is still covered by the corpus.
 
 Archive rules have a shared file of examples too: `tests/fixtures/archive-safety.php`.
 

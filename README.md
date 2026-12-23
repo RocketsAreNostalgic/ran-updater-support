@@ -12,10 +12,10 @@ RAN Updater Support is a small PHP library of shared safety checks. [Booster](ht
 
 | Job | Guide |
 | --- | --- |
-| Check that a ZIP is safe to unpack, and clean up the temporary copy | [Archives](docs/archives.md) |
-| Check the names of plugin and theme folders, and tell whether two names could be the same folder | [Package folders](docs/package-folders.md) |
-| Decide whether an error message is safe to show or log, or might contain a secret | [Failure text](docs/failure-text.md) |
-| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, and other small jobs | [Helpers](docs/helpers.md) |
+| Check that a ZIP is safe to unpack, and clean up the temporary copy | [Archives](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/archives.md) |
+| Check the names of plugin and theme folders, and tell whether two names could be the same folder | [Package folders](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/package-folders.md) |
+| Decide whether an error message is safe to show or log, or might contain a secret | [Failure text](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md) |
+| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, and other small jobs | [Helpers](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/helpers.md) |
 
 When a check refuses something, it gives a short fixed reason or just says no. It never repeats the file name, path, or text it was given.
 
@@ -32,29 +32,19 @@ $result['failure']; // 'path_dot_segment'
 $result['entry'];   // null
 ```
 
-A real ZIP needs a few more checks. [Archives](docs/archives.md#how-do-i-check-a-zip-archive) has the whole example.
+A real ZIP needs a few more checks. [Archives](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/archives.md#how-do-i-check-a-zip-archive) has the whole example.
 
 ## Add it to your project
 
-You need PHP 8.2 or newer and Composer. You don't need WordPress.
+You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress. Install from [Packagist](https://packagist.org/packages/rocketsarenostalgic/updater-support):
 
-Composer gets the package straight from GitHub, so name the repository in your `composer.json`:
-
-```json
-{
-	"repositories": [
-		{
-			"type": "vcs",
-			"url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git"
-		}
-	],
-	"require": {
-		"rocketsarenostalgic/updater-support": "1.0.0-beta.17"
-	}
-}
+```sh
+composer require rocketsarenostalgic/updater-support:1.0.0-beta.20
 ```
 
-Replace the version with the newest one in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Name an exact version while the package is in beta, because an update can change how it behaves.
+Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Pin an exact version while the package is in beta, because beta releases can change behavior.
+
+For non-ASCII ZIP path collision keys, also enable `ext-mbstring` and `ext-intl`; without them, non-ASCII ZIP paths are rejected.
 
 ## What does it leave to you?
 
@@ -66,11 +56,11 @@ Replace the version with the newest one in [Releases](https://github.com/Rockets
 
 | If you want to | Start here |
 | --- | --- |
-| Change an error code, or what text is allowed | [Reporting failures](docs/failure-reporting.md) |
-| Suggest a change | [Contributing](CONTRIBUTING.md) |
+| Change an error code, or what text is allowed | [Reporting failures](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-reporting.md) |
+| Suggest a change | [Contributing](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/CONTRIBUTING.md) |
 | Ask a question or report a bug | [Support](SUPPORT.md) |
 | Report a security problem | [Security](SECURITY.md), in private |
-| See how a version is released | [Releases](RELEASING.md) |
+| See how a version is released | [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/RELEASING.md) |
 
 ## License
 

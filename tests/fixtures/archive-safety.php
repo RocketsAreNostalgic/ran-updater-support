@@ -15,8 +15,19 @@ $path_bytes = static function ( int $length ): string {
 	return implode( '/', $parts );
 };
 
+$polyglot_zip_bytes = static function ( string $local_name, string $central_name, string $payload ): string {
+	$crc       = crc32( $payload );
+	$length    = strlen( $payload );
+	$lfh       = pack( 'VvvvvvVVVvv', 0x04034b50, 20, 0, 0, 0, 0, $crc, $length, $length, strlen( $local_name ), 0 ) . $local_name . $payload;
+	$cd_offset = strlen( $lfh );
+	$cdh       = pack( 'VvvvvvvVVVvvvvvVV', 0x02014b50, 0x0314, 20, 0, 0, 0, 0, $crc, $length, $length, strlen( $central_name ), 0, 0, 0, 0, 0100644 << 16, 0 ) . $central_name;
+	$eocd      = pack( 'VvvvvVVv', 0x06054b50, 0, 0, 1, 1, strlen( $cdh ), $cd_offset, 0 );
+
+	return $lfh . $cdh . $eocd;
+};
+
 return array(
-	'paths'      => array(
+	'paths'        => array(
 		'empty path'             => array( '', null ),
 		'file'                   => array(
 			'plugin/main.php',
@@ -119,7 +130,7 @@ return array(
 		),
 		'path 4097'              => array( $path_bytes( 4097 ), null ),
 	),
-	'metadata'   => array(
+	'metadata'     => array(
 		'missing origin'                       => array( null, 0, false, 'entry_metadata_unavailable' ),
 		'missing attributes'                   => array( 3, null, false, 'entry_metadata_unavailable' ),
 		'unix unspecified file'                => array( 3, 0, false, null ),
@@ -167,7 +178,7 @@ return array(
 		'ntfs ignores unix high word'          => array( 10, 0120000 << 16, false, null ),
 		'unknown origin'                       => array( 7, 0, false, 'entry_origin_unsupported' ),
 	),
-	'collisions' => array(
+	'collisions'   => array(
 		'explicit directory with child'      => array(
 			array(
 				array(
@@ -281,7 +292,7 @@ return array(
 			'file_parent_collision',
 		),
 	),
-	'sizes'      => array(
+	'sizes'        => array(
 		'empty file'                     => array( 0, 0, false, 100, 131072, null ),
 		'empty directory'                => array( 0, 0, true, 100, 131072, null ),
 		'directory with payload'         => array( 1, 1, true, 100, 131072, 'entry_directory_payload' ),
@@ -294,5 +305,14 @@ return array(
 		'at floor zero compressed size'  => array( 131072, 0, false, 100, 131072, 'entry_compression_ratio' ),
 		'zero floor enforces small file' => array( 101, 1, false, 100, 0, 'entry_compression_ratio' ),
 		'overflow-safe large compressed' => array( PHP_INT_MAX, PHP_INT_MAX, false, 100, 131072, null ),
+	),
+	'polyglot_zip' => array(
+		'central_name' => 'plugin/ok1.php',
+		'local_name'   => 'plugin/CON.php',
+		'bytes'        => $polyglot_zip_bytes(
+			'plugin/CON.php',
+			'plugin/ok1.php',
+			"<?php\n/* Plugin Name: Test\n * Version: 1.0.0 */\n"
+		),
 	),
 );
