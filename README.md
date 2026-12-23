@@ -15,7 +15,7 @@ RAN Updater Support is a small PHP library of shared safety checks. [Booster](ht
 | Check that a ZIP is safe to unpack, and clean up the temporary copy | [Archives](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/archives.md) |
 | Check the names of plugin and theme folders, and tell whether two names could be the same folder | [Package folders](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/package-folders.md) |
 | Decide whether an error message is safe to show or log, or might contain a secret | [Failure text](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md) |
-| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, and other small jobs | [Helpers](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/helpers.md) |
+| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, coordinate WordPress updater locks, check direct filesystem access, and other small jobs | [Helpers](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/helpers.md) |
 
 When a check refuses something, it gives a short fixed reason or just says no. It never repeats the file name, path, or text it was given.
 
@@ -62,7 +62,7 @@ ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstr
 
 - **Unpacking the ZIP.** It checks the details you pass in. Your code still has to unpack the files, limit how much data comes out, and check where each file goes.
 - **Escaping.** It drops text that looks like a secret, but it can't catch every one. Use a fixed message where you can, and always escape what you show.
-- **Installing and locking.** It never changes WordPress or your site.
+- **Installing and upgrading.** The lock helper only manages WordPress's `auto_updater.lock` row and its option cache; the library never unpacks, installs, or modifies plugin, theme, or core files.
 
 ## Where next
 

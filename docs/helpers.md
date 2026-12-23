@@ -4,9 +4,9 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, and HTTP transfer policy.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, HTTP transfer policy, WordPress updater locking, and direct filesystem checks.
 
-Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs without WordPress or network access.
+Every class here lives under `RAN\UpdaterSupport\V1` and makes no network requests. Except for `WordPressUpdaterLock` and `WordPressDirectFilesystem`, which coordinate with WordPress's database, object cache, or filesystem globals when called, every helper is stateless and runs without WordPress.
 
 | If you need to | Use |
 | --- | --- |
@@ -16,6 +16,8 @@ Every class here is stateless, lives under `RAN\UpdaterSupport\V1`, and runs wit
 | Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
 | Check whether a target folder is a version-control working copy | [TargetWorkingCopy](#targetworkingcopy) |
 | Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
+| Coordinate `auto_updater.lock` with exact-token CAS and `core_updater.lock` checks | [WordPressUpdaterLock](#wordpressupdaterlock) |
+| Confirm WordPress is configured for the direct filesystem method | [WordPressDirectFilesystem](#wordpressdirectfilesystem) |
 
 ## WordPressHeaders
 
@@ -158,6 +160,51 @@ $wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
 | `parse_rate_limit_reset()` | `HttpTransferPolicy::parse_rate_limit_reset( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative Unix epoch timestamps into a delay clamped to `[0, $max_seconds]`. |
 
 All URL, redirect location, and header parameters are annotated with `#[\SensitiveParameter]`. Callers remain responsible for transport execution, DNS/SSRF network enforcement, redirect hop-count limits, and response-size caps.
+
+## WordPressUpdaterLock
+
+Coordinates WordPress's `auto_updater.lock` row with exact-token compare-and-swap (CAS), multisite main-site table and object-cache scoping, and a `core_updater.lock` guard.
+
+```php
+use RAN\UpdaterSupport\V1\WordPressUpdaterLock;
+
+$lock  = new WordPressUpdaterLock();
+$token = $lock->acquire();
+try {
+	// Run the update mutation while holding $token.
+} finally {
+	$lock->release( $token );
+}
+```
+
+| Constant / Method | Signature / Value | Contract |
+| --- | --- | --- |
+| `OPTION_NAME` / `CORE_OPTION_NAME` | `'auto_updater.lock'` / `'core_updater.lock'` | Option names read or written in the canonical options table. |
+| `TIMEOUT` / `CORE_TIMEOUT` | `3600` / `900` | Lock lifetimes in seconds (1 hour for `auto_updater.lock`, 15 minutes for `core_updater.lock`, matching WordPress Core). |
+| `token_timestamp()` | `WordPressUpdaterLock::token_timestamp( mixed $token ): ?int` | Parses a positive WordPress integer timestamp or 27-digit fractional RAN token without float coercion or overflow; rejects `'0'`, leading zeros, negative values, and non-strings. |
+| `is_live_token()` | `WordPressUpdaterLock::is_live_token( mixed $token, ?int $now = null, int $timeout = 3600 ): bool` | Returns `true` when `$token` is valid and newer than `$now - $timeout`. |
+| `acquire()` | `$lock->acquire(): string` | Refuses acquisition when an unexpired or malformed `core_updater.lock` row is present, inserts a unique fractional `auto_updater.lock` row (`autoload = 'off'`), reclaims only valid expired `auto_updater.lock` rows via exact-token delete, and re-checks `core_updater.lock` after insert (rolling back on conflict). Never deletes `core_updater.lock`. |
+| `release()` | `$lock->release( string $token ): bool` | Deletes `auto_updater.lock` only when `CAST(option_value AS BINARY)` matches `$token` in the token's recorded scope, then clears `auto_updater.lock` and `notoptions` from that site's object cache. |
+| `verify()` | `$lock->verify( string $token ): bool` | Confirms `$token` is unexpired and byte-equal to the stored row in its scope. |
+| `current_token()` | `$lock->current_token(): ?string` | Returns the active unexpired `auto_updater.lock` token, or `null` when absent, expired, or invalid. |
+
+Errors throw `WordPressUpdaterLockException` with a fixed message and a closed `reason()` (`'lock_held'`, `'lock_token_invalid'`, `'lock_stale_release_failed'`, `'lock_stale_reinsert_failed'`, or `'lock_storage'`). Only `'lock_storage'` marks `is_ambiguous() === true`. On single-site installs, the class preserves `$wpdb->options`; on multisite, it resolves the main network's main site via `get_main_site_id()` (failing closed if unavailable) and checks `method_exists( $wp_object_cache, 'switch_to_blog' )` before calling `wp_cache_switch_to_blog()`, falling back to `switch_to_blog()` / `restore_current_blog()`.
+
+## WordPressDirectFilesystem
+
+Confirms that WordPress is configured for the `direct` filesystem method without triggering interactive credential prompts.
+
+```php
+use RAN\UpdaterSupport\V1\WordPressDirectFilesystem;
+
+$ready = WordPressDirectFilesystem::is_available( require_wordpress: true, memoize_method: true );
+```
+
+| Method | Signature | Contract |
+| --- | --- | --- |
+| `is_direct_instance()` | `WordPressDirectFilesystem::is_direct_instance( mixed $filesystem ): bool` | Returns `true` only for a `WP_Filesystem_Direct` object whose `$method` is `''` or `'direct'`. |
+| `is_available()` | `WordPressDirectFilesystem::is_available( bool $require_wordpress = true, bool $memoize_method = false, bool $allow_fallback_without_probe = false ): bool` | Fails closed if `FS_METHOD` is defined to a non-direct value, if `$GLOBALS['wp_filesystem']` is set to a non-direct instance, or if `get_filesystem_method()` returns anything other than `'direct'`. Loads `ABSPATH/wp-admin/includes/file.php` when needed and optionally memoizes `get_filesystem_method()` per request. |
+| `reset_cache()` | `WordPressDirectFilesystem::reset_cache(): void` | Clears the per-request `get_filesystem_method()` memoization cache (intended for isolated tests). |
 
 ## Copying helpers into your own namespace
 
