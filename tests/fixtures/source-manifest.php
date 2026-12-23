@@ -64,9 +64,21 @@ return array(
 			'sha256' => 'e1bfde7124bf492dbef10f1aa678b1798820e99f454b5ea98b5bdd838316e6bb',
 			'bytes'  => 2304,
 		),
+		'WordPressDirectFilesystem.php'      => array(
+			'sha256' => 'c1868e18d74d16cb2d836e622d122b87a1d57e3b890f5e23cfeacd5fd1dedc04',
+			'bytes'  => 3356,
+		),
 		'WordPressHeaders.php'               => array(
 			'sha256' => 'c302a02230179e2dd60a06a9230702c9c6926fffad1ff9552037fce8139c88a7',
 			'bytes'  => 3125,
+		),
+		'WordPressUpdaterLock.php'           => array(
+			'sha256' => 'e61d388c44e63e19865d51d9cc7733c4955dd1eeccce6b6fed4e441512a2b200',
+			'bytes'  => 17449,
+		),
+		'WordPressUpdaterLockException.php'  => array(
+			'sha256' => '1cd54167725caa96c8fa2558029aca27157783c1cf45ee55a26c1266f79a92c4',
+			'bytes'  => 2120,
 		),
 	),
 );
