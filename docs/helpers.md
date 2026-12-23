@@ -161,7 +161,7 @@ All URL, redirect location, and header parameters are annotated with `#[\Sensiti
 
 ## Copying helpers into your own namespace
 
-If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` lists the SHA-256 and the size in bytes of every PHP file in `src/`. Composer's normal install leaves out `tests/`. To get this file, install from source (`composer update rocketsarenostalgic/updater-support --prefer-source`) or clone the repository at the same tag.
+If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` lists the SHA-256 and the size in bytes of every PHP file in `src/`. Composer's normal install leaves out `tests/`. To get this file, install from source (`composer reinstall rocketsarenostalgic/updater-support --prefer-source`) or clone the repository at the same tag.
 
 1. Check each file in the installed package's `src/` against the manifest.
 2. In each file, replace `RAN\UpdaterSupport\V1` with your own namespace. It appears exactly once.

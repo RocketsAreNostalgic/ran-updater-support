@@ -1251,7 +1251,7 @@
             "version": "v2.0.0",
             "source": {
                 "type": "git",
-                "url": "git@github.com:RocketsAreNostalgic/ran-coding-standards.git",
+                "url": "https://github.com/RocketsAreNostalgic/ran-coding-standards.git",
                 "reference": "a13ea2538d22f85bd231c19dc3325849464c55ed"
             },
             "dist": {
