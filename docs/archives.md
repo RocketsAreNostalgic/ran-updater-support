@@ -4,9 +4,9 @@
 
 ---
 
-This page is for developers validating ZIP archives before extraction or managing temporary archive files during a synchronous operation. It explains how to use `ArchiveSafety` and `TemporaryArchive`, what each policy rejects, and what every reason code means.
+This page is for developers validating ZIP archives before extraction or managing temporary archive files during a synchronous operation. It explains how to use `ArchiveSafety`, `ZipArchiveInspector`, and `TemporaryArchive`, what each policy rejects, and what every reason code means.
 
-`ArchiveSafety` evaluates entry metadata that you supply. It never opens a ZIP, touches the filesystem, or extracts files. `TemporaryArchive` manages a single temporary local file from allocation through verification and cleanup.
+`ArchiveSafety` evaluates entry metadata that you supply without requiring `ext-zip` or touching the filesystem. `ZipArchiveInspector` builds on `ArchiveSafety` to open local ZIP files with `ZipArchive::CHECKCONS | ZipArchive::RDONLY`, scan the full inventory before decompressing any entry, and stream entries by exact index with bounded reads and CRC-32 checks. `TemporaryArchive` manages a single temporary local file from allocation through verification and cleanup.
 
 ## How do I check a ZIP archive?
 
@@ -202,6 +202,49 @@ $collision = ArchiveSafety::collision_failure(
 
 When admitting UTF-8 paths (`allow_utf8: true`), use `ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` to fold paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable.
 
+## Inspecting a local ZIP file with `ZipArchiveInspector`
+
+When `ext-zip` is installed and you have a local ZIP file on disk, `ZipArchiveInspector` combines checked opening, metadata-first scanning, and bounded entry streaming so every consumer enforces the same rules:
+
+```php
+use RAN\UpdaterSupport\V1\ArchiveSafety;
+use RAN\UpdaterSupport\V1\WordPressHeaders;
+use RAN\UpdaterSupport\V1\ZipArchiveInspector;
+
+$open_error = null;
+$zip        = ZipArchiveInspector::open_checked( $archive_path, $open_error );
+if ( null === $zip ) {
+	throw new RuntimeException( $open_error ?? 'archive_open_failed' );
+}
+
+try {
+	$expanded_limit = ArchiveSafety::maximum_expanded_bytes( 5 * 1024 * 1024 );
+	$scan           = ZipArchiveInspector::scan_inventory( $zip, $expanded_limit, expected_root: 'example' );
+	if ( ! $scan['ok'] ) {
+		throw new RuntimeException( $scan['code'] . ':' . $scan['detail'] );
+	}
+
+	$remaining = $expanded_limit;
+	foreach ( $scan['entries'] as $entry ) {
+		$capture = ( ! $entry['directory'] && 'example/example.php' === $entry['path'] ) ? WordPressHeaders::MAX_BYTES : 0;
+		$stream  = ZipArchiveInspector::stream_entry( $zip, $entry['index'], $entry['size'], $entry['crc'], $remaining, $capture );
+		if ( ! $stream['ok'] ) {
+			throw new RuntimeException( $stream['reason'] );
+		}
+		$remaining -= $stream['size'];
+	}
+} finally {
+	$zip->close();
+}
+```
+
+- **`ZipArchiveInspector::open_checked( string $path, ?string &$failure = null ): ?ZipArchive`** checks that `ZipArchive` is available, rejects empty or NUL-byte paths, and opens `$path` with `ZipArchive::CHECKCONS | ZipArchive::RDONLY`. On error it sets `$failure` to a closed code from `ZipArchiveInspector::OPEN_FAILURES` (`zip_unavailable`, `zip_not_archive`, `zip_inconsistent`, `zip_crc_error`, `zip_file_missing`, `zip_open_error`, `zip_read_error`, `zip_seek_error`, `zip_memory_error`, `zip_exists_error`, or `archive_open_failed`).
+- **`ZipArchiveInspector::verify_readable( string $path ): ?string`** runs `open_checked()` and closes the handle immediately, returning `null` when readable or a code from `OPEN_FAILURES`. Use this right before extraction (for example in WordPress's `pre_unzip_file` filter).
+- **`ZipArchiveInspector::scan_inventory( ZipArchive $zip, int $maximum_expanded_bytes, ?string $expected_root = null, bool $allow_utf8 = false, bool $allow_loose_root_file = false ): array`** inspects every entry via `ZipArchive::FL_UNCHANGED` before decompressing anything: entry count, path safety (`allow_utf8: false` by default), external attributes, encryption, size/compression-ratio policy, cumulative expanded budget, collision keys, single top-level root folder (rejecting loose top-level files unless `allow_loose_root_file: true`), and file/parent collisions. Returns `['ok' => true, 'root' => string, 'expanded' => int, 'entries' => ...]` or `['ok' => false, 'code' => ..., 'detail' => ...]` using `SCAN_FAILURES`, `ROOT_DETAILS`, and `ArchiveSafety`'s closed detail codes.
+- **`ZipArchiveInspector::stream_entry( ZipArchive $zip, int $index, int $expected_size, ?int $expected_crc = null, int $maximum_bytes = PHP_INT_MAX, int $capture_bytes = 0 ): array`** reads one entry via `getStreamIndex( $index, ZipArchive::FL_UNCHANGED )` in bounded 64 KiB chunks (stopping within 1 byte of `$expected_size` if a lying header inflates past its declared size), verifies exact byte count and optional `crc32b`, and optionally returns up to `$capture_bytes` of the prefix (such as `WordPressHeaders::MAX_BYTES`). Returns `['ok' => true, 'size' => int, 'prefix' => string]` or `['ok' => false, 'reason' => 'archive_corrupt'|'archive_expanded_limit']` (`STREAM_FAILURES`).
+
+Caller mistakes (`$maximum_expanded_bytes < 1`, empty `$expected_root`, or negative index/byte bounds) throw `InvalidArgumentException`.
+
 ## Managing temporary archive files
 
 `TemporaryArchive::with_archive()` scopes a downloaded archive file to one synchronous operation: allocate an empty local file, write the archive in place, verify its identity, size, and SHA-256 digest, hand it to your consumer callback, and remove the file afterward.
@@ -280,7 +323,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 
 ## What guarantees do reason codes provide?
 
-- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, `COLLISION_KEY_FAILURES`, or `TemporaryArchiveException::REASONS`).
+- Every reason code belongs to a closed public constant (`PATH_FAILURES`, `ENTRY_TYPE_REASONS`, `ENTRY_COUNT_FAILURES`, `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES`, `COLLISION_FAILURES`, `COLLISION_KEY_FAILURES`, `ZipArchiveInspector::OPEN_FAILURES`, `ZipArchiveInspector::SCAN_FAILURES`, `ZipArchiveInspector::ROOT_DETAILS`, `ZipArchiveInspector::STREAM_FAILURES`, or `TemporaryArchiveException::REASONS`).
 - Every code is a fixed lowercase `snake_case` string written in this package. None ever echoes archive entry names, filesystem paths, URLs, credentials, or digests. If you add a rejected name or path to your own messages, treat it as untrusted: limit its length, screen it, and escape it.
 - Future versions may add new codes to these lists. Treat any unrecognized code as a generic rejection.
 - Callers still own package identity, archive root selection, artifact size limits, destination path checks, and stream verification during extraction.
