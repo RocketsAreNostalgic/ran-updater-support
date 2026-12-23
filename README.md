@@ -36,10 +36,22 @@ A real ZIP needs a few more checks. [Archives](https://github.com/RocketsAreNost
 
 ## Add it to your project
 
-You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress. Install from [Packagist](https://packagist.org/packages/rocketsarenostalgic/updater-support):
+You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress.
 
-```sh
-composer require rocketsarenostalgic/updater-support:1.0.0-beta.20
+While beta releases are installed from GitHub, declare the VCS repository in your `composer.json` (once the package is published on Packagist, you can drop the `repositories` block and run `composer require rocketsarenostalgic/updater-support` directly):
+
+```json
+{
+	"repositories": [
+		{
+			"type": "vcs",
+			"url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git"
+		}
+	],
+	"require": {
+		"rocketsarenostalgic/updater-support": "1.0.0-beta.19"
+	}
+}
 ```
 
 Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Pin an exact version while the package is in beta, because beta releases can change behavior.

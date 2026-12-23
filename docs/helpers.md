@@ -161,7 +161,7 @@ All URL, redirect location, and header parameters are annotated with `#[\Sensiti
 
 ## Copying helpers into your own namespace
 
-If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` lists the SHA-256 and the size in bytes of every PHP file in `src/`.
+If you copy these files into your own package under another namespace, you can check your copies against the version you installed. `tests/fixtures/source-manifest.php` (available from a Git checkout or Composer source install; `tests/` is excluded from Packagist dist archives via `.gitattributes`) lists the SHA-256 and the size in bytes of every PHP file in `src/`.
 
 1. Check each file in the installed package's `src/` against the manifest.
 2. In each file, replace `RAN\UpdaterSupport\V1` with your own namespace. It appears exactly once.
