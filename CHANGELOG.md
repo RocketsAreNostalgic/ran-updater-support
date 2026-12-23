@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0-beta.20](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.19...v1.0.0-beta.20) (2026-12-23)
+
+
+### Features
+
+* add WordPressUpdaterLock and WordPressDirectFilesystem ([#126](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/126)) ([f599061](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/f599061f8a72405c666f42ed855a803ae739afa3))
+* **archive:** add ZipArchiveInspector for checked ZIP inspection ([#127](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/127)) ([d24b13b](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/d24b13b42400f10c87c91add9a83f387a75e4c12))
+
+
+### Bug Fixes
+
+* **packaging:** exclude test fixtures from dist and add CHECKCONS fixture ([#123](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/123)) ([5ff12dd](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/5ff12dd8d03ab3e767e6a9da2d5ba50c70145aa7))
+
 ## [1.0.0-beta.19](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.18...v1.0.0-beta.19) (2026-12-21)
 
 
