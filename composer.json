@@ -28,8 +28,8 @@
     "ext-hash": "*"
   },
   "suggest": {
-    "ext-intl": "Enables canonical Unicode normalization for non-ASCII ZIP path collision keys (without it, non-ASCII ZIP paths are rejected).",
-    "ext-mbstring": "Enables Unicode case folding for non-ASCII ZIP path collision keys (without it, non-ASCII ZIP paths are rejected)."
+    "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII paths that need Unicode normalization, such as combining accents.",
+    "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths."
   },
   "require-dev": {
     "phpcompatibility/php-compatibility": "10.0.0-alpha2",

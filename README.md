@@ -38,7 +38,7 @@ A real ZIP needs a few more checks. [Archives](https://github.com/RocketsAreNost
 
 You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress.
 
-While beta releases are installed from GitHub, declare the VCS repository in your `composer.json` (once the package is published on Packagist, you can drop the `repositories` block and run `composer require rocketsarenostalgic/updater-support` directly):
+The package isn't on Packagist yet, so add its GitHub repository to your `composer.json`:
 
 ```json
 {
@@ -56,7 +56,7 @@ While beta releases are installed from GitHub, declare the VCS repository in you
 
 Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Pin an exact version while the package is in beta, because beta releases can change behavior.
 
-For non-ASCII ZIP path collision keys, also enable `ext-mbstring` and `ext-intl`; without them, non-ASCII ZIP paths are rejected.
+ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstring` and `ext-intl` too: `collision_key()` returns `null` for paths it can't compare safely without them.
 
 ## What does it leave to you?
 
