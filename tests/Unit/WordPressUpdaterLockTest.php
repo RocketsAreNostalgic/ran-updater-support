@@ -531,8 +531,12 @@ final class WordPressUpdaterLockTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_updater_support_test_lock_state']['deleted'] );
 		self::assertSame( 3, $GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] );
 
-		// Retry after cache recovers: DELETE affects 0 rows, yet cache invalidation still clears site 5's cache and removes pending state.
+		// Unrelated 0-row release() calls must not trigger cache invalidation or clear another token's pending retry.
 		unset( $GLOBALS['ran_updater_support_test_lock_state']['cache_failure'] );
+		self::assertFalse( $cache_retry_lock->release( ( $now - 5 ) . '.' . str_repeat( '8', 27 ) ) );
+		self::assertSame( array(), $GLOBALS['ran_updater_support_test_lock_state']['deleted'] );
+
+		// Retry after cache recovers: DELETE affects 0 rows, yet cache invalidation still clears site 5's cache and removes pending state.
 		self::assertFalse( $cache_retry_lock->release( $cache_retry_token ) );
 		self::assertSame(
 			array( '5:options:auto_updater.lock', '5:options:notoptions' ),
@@ -543,6 +547,32 @@ final class WordPressUpdaterLockTest extends TestCase {
 		$GLOBALS['ran_updater_support_test_lock_state']['deleted'] = array();
 		self::assertFalse( $cache_retry_lock->release( $cache_retry_token ) );
 		self::assertSame( array(), $GLOBALS['ran_updater_support_test_lock_state']['deleted'] );
+
+		// 10. Externally acquired token (not in $acquired_scopes) retains its deleted scope in $pending_cache_clears across a network switch.
+		$external_token = $now . '.' . str_repeat( '7', 27 );
+
+		$cache_retry_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] = $external_token;
+
+		$GLOBALS['ran_updater_support_test_lock_state']['main_network']  = 1;
+		$GLOBALS['ran_updater_support_test_lock_state']['blog_id']       = 2;
+		$GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] = 2;
+		$GLOBALS['ran_updater_support_test_lock_state']['deleted']       = array();
+		$GLOBALS['ran_updater_support_test_lock_state']['cache_failure'] = new RuntimeException( 'Transient cache outage.' );
+
+		$external_releaser = new WordPressUpdaterLock( $cache_retry_db, static fn (): int => $now );
+		self::assertSame( 'lock_storage', $this->capture_reason( static fn (): bool => $external_releaser->release( $external_token ), true ) );
+		self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $cache_retry_db->rows['wp_5_options'] ?? array() );
+
+		unset( $GLOBALS['ran_updater_support_test_lock_state']['cache_failure'] );
+		$GLOBALS['ran_updater_support_test_lock_state']['main_network']  = 2;
+		$GLOBALS['ran_updater_support_test_lock_state']['blog_id']       = 3;
+		$GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] = 3;
+		self::assertFalse( $external_releaser->release( $external_token ) );
+		self::assertSame(
+			array( '5:options:auto_updater.lock', '5:options:notoptions' ),
+			$GLOBALS['ran_updater_support_test_lock_state']['deleted']
+		);
+		self::assertSame( 3, $GLOBALS['ran_updater_support_test_lock_state']['cache_blog_id'] );
 	}
 
 	#[RunInSeparateProcess]

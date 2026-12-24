@@ -71,7 +71,7 @@ ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstr
 | Change an error code, or what text is allowed | [Reporting failures](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-reporting.md) |
 | Suggest a change | [Contributing](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/CONTRIBUTING.md) |
 | Ask a question or report a bug | [Support](SUPPORT.md) |
-| Report a security problem | [Security](SECURITY.md), in private |
+| Report a security problem | [Security](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/SECURITY.md), in private |
 | See how a version is released | [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/RELEASING.md) |
 
 ## License

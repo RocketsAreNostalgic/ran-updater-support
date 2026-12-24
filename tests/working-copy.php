@@ -111,8 +111,8 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 				throw new RuntimeException( 'Clean target was refused.' );
 			}
 
-			// 2. Symlinked target (with or without trailing slash, live or dangling) is always refused even when allow_parent_vcs_checkout is true.
-			foreach ( array( $ran_link_clean, $ran_link_clean . '/', $ran_link_repo, $ran_link_repo . '/', $ran_link_dangling, $ran_link_dangling . '/' ) as $ran_symlink_case ) {
+			// 2. Symlinked target (with or without trailing slash or "/.", live or dangling) is always refused even when allow_parent_vcs_checkout is true.
+			foreach ( array( $ran_link_clean, $ran_link_clean . '/', $ran_link_clean . '/.', $ran_link_clean . '/./', $ran_link_repo, $ran_link_repo . '/', $ran_link_dangling, $ran_link_dangling . '/', $ran_link_dangling . '/.' ) as $ran_symlink_case ) {
 				if ( ! TargetWorkingCopy::is_symlinked_target( $ran_symlink_case ) ) {
 					throw new RuntimeException( 'Symlinked target was not detected.' );
 				}
@@ -136,6 +136,19 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 			}
 			if ( null !== TargetWorkingCopy::target_refusal( $ran_nested_nonexistent, true ) ) {
 				throw new RuntimeException( 'Parent VCS checkout was not allowed when allow_parent_vcs_checkout is true.' );
+			}
+
+			// 4b. Repointing a cached symlinked ancestor into a VCS checkout is detected without an external clearstatcache().
+			$ran_link_repoint = $ran_clean_root . '/repoint-parent';
+			symlink( $ran_clean_root . '/plugins', $ran_link_repoint );
+			if ( null !== TargetWorkingCopy::target_refusal( $ran_link_repoint . '/clean-plugin', false ) ) {
+				throw new RuntimeException( 'Clean repointable ancestor was unexpectedly refused.' );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture repoints symlink in place.
+			unlink( $ran_link_repoint );
+			symlink( $ran_repo_root . '/packages', $ran_link_repoint );
+			if ( 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_link_repoint . '/sub-plugin', false ) ) {
+				throw new RuntimeException( 'Repointed symlinked ancestor was missed due to stale realpath cache.' );
 			}
 
 			// 5. Direct working copy is ALWAYS refused as target_working_copy even when allow_parent_vcs_checkout is true.
@@ -190,6 +203,7 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 					$ran_clean_root . '/plugins/link-to-repo-pkg',
 					$ran_clean_root . '/plugins/link-dangling',
 					$ran_clean_root . '/linked-packages',
+					$ran_clean_root . '/repoint-parent',
 				) as $ran_link
 			) {
 				if ( is_link( $ran_link ) ) {

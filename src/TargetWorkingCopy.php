@@ -44,9 +44,9 @@ final class TargetWorkingCopy {
 	/**
 	 * Report whether the target folder path itself is a symbolic link.
 	 *
-	 * Strips trailing directory separators before calling is_link() so symlinked
-	 * directories passed with a trailing slash are not dereferenced. Empty paths,
-	 * NUL bytes, and stream-wrapper URIs return false without touching the filesystem.
+	 * Strips trailing directory separators and trailing "/." segments before calling
+	 * is_link() so symlinked directories are not dereferenced. Empty paths, NUL bytes,
+	 * and stream-wrapper URIs return false without touching the filesystem.
 	 *
 	 * @phpstan-impure
 	 */
@@ -163,18 +163,30 @@ final class TargetWorkingCopy {
 	}
 
 	private static function trim_trailing_separators( string $path ): string {
-		$trimmed = rtrim( $path, '/\\' );
-		if ( '' === $trimmed ) {
-			return '' === $path ? '' : $path[0];
+		$trimmed = $path;
+		while ( true ) {
+			$next = rtrim( $trimmed, '/\\' );
+			if ( '' === $next ) {
+				return '' === $trimmed ? '' : $trimmed[0];
+			}
+			if ( 1 === preg_match( '/\A[A-Za-z]:\z/', $next ) && strlen( $trimmed ) > 2 ) {
+				return $next . $trimmed[2];
+			}
+			if ( str_ends_with( $next, '/.' ) || str_ends_with( $next, '\\.' ) ) {
+				$trimmed = substr( $next, 0, -1 );
+				continue;
+			}
+			return $next;
 		}
-		if ( 1 === preg_match( '/\A[A-Za-z]:\z/', $trimmed ) && strlen( $path ) > 2 ) {
-			return $trimmed . $path[2];
-		}
-		return $trimmed;
 	}
 
 	private static function resolve_realpath( string $path ): ?string {
-		$resolved = self::run_quietly( static fn (): string|false => realpath( $path ) );
+		$resolved = self::run_quietly(
+			static function () use ( $path ): string|false {
+				clearstatcache( true, $path );
+				return realpath( $path );
+			}
+		);
 		return is_string( $resolved ) && '' !== $resolved ? self::trim_trailing_separators( $resolved ) : null;
 	}
 

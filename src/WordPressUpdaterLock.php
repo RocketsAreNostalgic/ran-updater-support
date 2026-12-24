@@ -156,7 +156,10 @@ class WordPressUpdaterLock {
 	 * Release auto_updater.lock only when its exact stored token matches.
 	 *
 	 * A token acquired by this instance is released from its recorded scope; a storage
-	 * failure retains that scope so a retry targets the same row.
+	 * failure retains that scope so a retry targets the same row. If row deletion
+	 * succeeds and cache invalidation throws, retrying release() on the same instance
+	 * with the same token still clears the cached option in the original site scope
+	 * before returning false.
 	 *
 	 * @throws WordPressUpdaterLockException On storage or scope resolution failures (lock_storage).
 	 */
