@@ -82,6 +82,141 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 				}
 			}
 		}
+
+		// Symlinked targets, resolved ancestors, extra roots, and combined target_refusal() checks.
+		$ran_clean_root = sys_get_temp_dir() . '/ran-working-copy-clean-' . bin2hex( random_bytes( 8 ) );
+		$ran_repo_root  = sys_get_temp_dir() . '/ran-working-copy-repo-' . bin2hex( random_bytes( 8 ) );
+		$ran_abs_root   = sys_get_temp_dir() . '/ran-working-copy-abs-' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
+		mkdir( $ran_clean_root . '/plugins/clean-plugin', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
+		mkdir( $ran_repo_root . '/.git', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
+		mkdir( $ran_repo_root . '/packages/sub-plugin', 0700, true );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
+		mkdir( $ran_abs_root . '/.svn', 0700, true );
+		try {
+			$ran_clean_plugin  = $ran_clean_root . '/plugins/clean-plugin';
+			$ran_link_clean    = $ran_clean_root . '/plugins/link-to-clean';
+			$ran_link_repo     = $ran_clean_root . '/plugins/link-to-repo-pkg';
+			$ran_link_dangling = $ran_clean_root . '/plugins/link-dangling';
+			$ran_link_parent   = $ran_clean_root . '/linked-packages';
+			symlink( $ran_clean_plugin, $ran_link_clean );
+			symlink( $ran_repo_root . '/packages/sub-plugin', $ran_link_repo );
+			symlink( $ran_clean_root . '/does-not-exist', $ran_link_dangling );
+			symlink( $ran_repo_root . '/packages', $ran_link_parent );
+
+			// 1. Clean target under clean parents is admitted.
+			if ( TargetWorkingCopy::is_symlinked_target( $ran_clean_plugin ) || TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin ) || null !== TargetWorkingCopy::target_refusal( $ran_clean_plugin ) ) {
+				throw new RuntimeException( 'Clean target was refused.' );
+			}
+
+			// 2. Symlinked target (with or without trailing slash, live or dangling) is always refused even when allow_parent_vcs_checkout is true.
+			foreach ( array( $ran_link_clean, $ran_link_clean . '/', $ran_link_repo, $ran_link_repo . '/', $ran_link_dangling, $ran_link_dangling . '/' ) as $ran_symlink_case ) {
+				if ( ! TargetWorkingCopy::is_symlinked_target( $ran_symlink_case ) ) {
+					throw new RuntimeException( 'Symlinked target was not detected.' );
+				}
+				if ( 'target_symlink' !== TargetWorkingCopy::target_refusal( $ran_symlink_case, false ) || 'target_symlink' !== TargetWorkingCopy::target_refusal( $ran_symlink_case, true ) ) {
+					throw new RuntimeException( 'Symlinked target was not refused as target_symlink.' );
+				}
+			}
+
+			// 3. Resolved target ancestor inside a VCS repo is detected even when logical parent is clean.
+			if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_link_repo ) ) {
+				throw new RuntimeException( 'Resolved ancestor working copy of symlinked target was not detected.' );
+			}
+
+			// 4. Multi-level nonexistent child under a symlinked parent inside a VCS repo is detected as parent_vcs_checkout.
+			$ran_nested_nonexistent = $ran_link_parent . '/new-dir/fresh-plugin';
+			if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_nested_nonexistent ) ) {
+				throw new RuntimeException( 'Resolved symlinked ancestor was not detected for nonexistent target.' );
+			}
+			if ( 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_nested_nonexistent, false ) ) {
+				throw new RuntimeException( 'Parent VCS checkout was not refused by default.' );
+			}
+			if ( null !== TargetWorkingCopy::target_refusal( $ran_nested_nonexistent, true ) ) {
+				throw new RuntimeException( 'Parent VCS checkout was not allowed when allow_parent_vcs_checkout is true.' );
+			}
+
+			// 5. Direct working copy is ALWAYS refused as target_working_copy even when allow_parent_vcs_checkout is true.
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
+			mkdir( $ran_clean_plugin . '/.git', 0700 );
+			if ( TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin ) ) {
+				throw new RuntimeException( 'Direct marker was misreported as an ancestor working copy.' );
+			}
+			if ( 'target_working_copy' !== TargetWorkingCopy::target_refusal( $ran_clean_plugin, false ) || 'target_working_copy' !== TargetWorkingCopy::target_refusal( $ran_clean_plugin, true ) ) {
+				throw new RuntimeException( 'Direct working copy was not refused as target_working_copy.' );
+			}
+			// Extra root aliasing or sitting below the target itself must not misclassify a direct marker as an ancestor checkout.
+			if ( TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin, array( $ran_clean_plugin, $ran_link_clean, $ran_clean_plugin . '/subdir' ) ) ) {
+				throw new RuntimeException( 'Extra root matching or walking through target itself was treated as an ancestor.' );
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
+			rmdir( $ran_clean_plugin . '/.git' );
+
+			// 6. Extra ancestor root (such as Bedrock ABSPATH outside WP_CONTENT_DIR) is walked when provided.
+			if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin, array( $ran_abs_root ) ) ) {
+				throw new RuntimeException( 'Extra ancestor root VCS checkout was not detected.' );
+			}
+			if ( 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_clean_plugin, false, array( $ran_abs_root ) ) ) {
+				throw new RuntimeException( 'Extra ancestor root was not refused as parent_vcs_checkout.' );
+			}
+			if ( null !== TargetWorkingCopy::target_refusal( $ran_clean_plugin, true, array( $ran_abs_root ) ) ) {
+				throw new RuntimeException( 'Extra ancestor root was not allowed when allow_parent_vcs_checkout is true.' );
+			}
+
+			// 7. Unsafe paths and stream wrappers return false/null across all new helpers without triggering warnings.
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Fail if any wrapper path reaches native stat functions.
+			set_error_handler(
+				static function ( int $severity, string $message ): never {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Isolated CLI contract failure only.
+					throw new RuntimeException( 'Unexpected warning for guarded path: ' . $message );
+				},
+				E_WARNING
+			);
+			try {
+				foreach ( array( '', $ran_clean_root . "\0", 'file://' . $ran_link_clean, 'phar://' . $ran_repo_root, 'data:,sample' ) as $ran_bad ) {
+					if ( TargetWorkingCopy::is_symlinked_target( $ran_bad ) || TargetWorkingCopy::has_ancestor_working_copy( $ran_bad ) || null !== TargetWorkingCopy::target_refusal( $ran_bad ) ) {
+						throw new RuntimeException( 'Unsafe target path was not ignored.' );
+					}
+				}
+			} finally {
+				restore_error_handler();
+			}
+		} finally {
+			foreach (
+				array(
+					$ran_clean_root . '/plugins/link-to-clean',
+					$ran_clean_root . '/plugins/link-to-repo-pkg',
+					$ran_clean_root . '/plugins/link-dangling',
+					$ran_clean_root . '/linked-packages',
+				) as $ran_link
+			) {
+				if ( is_link( $ran_link ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture teardown.
+					unlink( $ran_link );
+				}
+			}
+			foreach (
+				array(
+					$ran_clean_root . '/plugins/clean-plugin/.git',
+					$ran_clean_root . '/plugins/clean-plugin',
+					$ran_clean_root . '/plugins',
+					$ran_clean_root,
+					$ran_repo_root . '/.git',
+					$ran_repo_root . '/packages/sub-plugin',
+					$ran_repo_root . '/packages',
+					$ran_repo_root,
+					$ran_abs_root . '/.svn',
+					$ran_abs_root,
+				) as $ran_dir
+			) {
+				if ( is_dir( $ran_dir ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture teardown.
+					rmdir( $ran_dir );
+				}
+			}
+		}
 	} finally {
 		foreach ( array( '.git', '.svn', '.hg', '.bzr', 'composer.json' ) as $ran_name ) {
 			$ran_fixture_path = $ran_target . '/' . $ran_name;

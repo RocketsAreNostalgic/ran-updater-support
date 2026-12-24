@@ -132,6 +132,57 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertSame( 'path_unsafe', $dot_res['code'] );
 		self::assertSame( 'path_dot_segment', $dot_res['detail'] );
 
+		// Root VCS markers (.git, .svn, .hg, .bzr — file, directory, child, or uppercase) are rejected before decompression.
+		foreach (
+			array(
+				'vcs-git-file.zip'  => array(
+					'pkg/pkg.php' => '<?php',
+					'pkg/.git'    => 'gitdir: ../real',
+				),
+				'vcs-git-head.zip'  => array(
+					'pkg/pkg.php'   => '<?php',
+					'pkg/.git/HEAD' => 'ref: refs/heads/main',
+				),
+				'vcs-git-upper.zip' => array(
+					'pkg/pkg.php' => '<?php',
+					'pkg/.GIT/'   => null,
+				),
+				'vcs-svn.zip'       => array(
+					'pkg/pkg.php'      => '<?php',
+					'pkg/.svn/entries' => '12',
+				),
+				'vcs-hg.zip'        => array(
+					'pkg/pkg.php' => '<?php',
+					'pkg/.hg/'    => null,
+				),
+				'vcs-bzr.zip'       => array(
+					'pkg/pkg.php'     => '<?php',
+					'pkg/.bzr/branch' => 'x',
+				),
+			) as $zip_name => $zip_entries
+		) {
+			$vcs_res = $this->scan_file( $this->create_zip( $zip_name, $zip_entries ), 1024 );
+			self::assertFalse( $vcs_res['ok'], $zip_name );
+			self::assertSame( 'path_unsafe', $vcs_res['code'], $zip_name );
+			self::assertSame( 'path_root_vcs_marker', $vcs_res['detail'], $zip_name );
+		}
+
+		// Non-VCS dotfiles and nested subdirectory VCS entries remain admitted.
+		$non_vcs_res = $this->scan_file(
+			$this->create_zip(
+				'non-vcs-dotfiles.zip',
+				array(
+					'pkg/pkg.php'                => '<?php',
+					'pkg/.gitignore'             => "vendor/\n",
+					'pkg/.gitattributes'         => "* text=auto\n",
+					'pkg/.github/workflows/ci.y' => 'name: CI',
+					'pkg/vendor/lib/.git/HEAD'   => 'ref: refs/heads/main',
+				)
+			),
+			1024
+		);
+		self::assertTrue( $non_vcs_res['ok'] );
+
 		// Case-insensitive duplicate rejected.
 		$dup_res = $this->scan_file(
 			$this->create_zip(

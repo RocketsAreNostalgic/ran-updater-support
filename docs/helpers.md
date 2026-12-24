@@ -42,13 +42,14 @@ $headers = WordPressHeaders::parse(
 | --- | --- | --- |
 | `parse()` | `WordPressHeaders::parse( string $contents, array $labels ): array` | `array<string, non-empty-list<string>>` mapping each matched key to its values in file order. |
 | `read()` | `WordPressHeaders::read( string $path, array $labels ): ?array` | Same map as `parse()`, `[]` for a readable file with no matching labels, or `null` if the path is unavailable, non-regular, or unreadable. |
+| `first_duplicate()` | `WordPressHeaders::first_duplicate( string $contents, array $labels ): ?string` | The first key in `$labels` order that appears more than once anywhere in the first 8 KiB (`MAX_BYTES`), aligned with WordPress Core `get_file_data()`'s scan window rather than stopping at the first comment block; `null` when no requested header repeats. |
 
 ### Rules and limits
 
 - Pass `$labels` as `[result_key => on_disk_label]` (matched case-insensitively).
 - Scans only the first `MAX_BYTES` (8,192 bytes). Handles `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` or `<?/**` openings. Matches WordPress Core's `get_file_data()` by not stripping a leading UTF-8 BOM.
 - Absent labels are omitted from the returned array. Empty header values yield `['']`, `'0'` is kept, and duplicate occurrences stay in file order.
-- Both methods throw `RuntimeException` if the underlying PCRE scan fails, rather than returning partial or empty results.
+- All three methods throw `RuntimeException` if the underlying PCRE scan fails, rather than returning partial or empty results.
 - `read()` checks `RegularFileStat::read()` first (rejecting symlinks, directories, and stream wrappers) and reads up to 8 KiB from one local read-only handle.
 - Callers decide which fields are required, how to handle duplicates, what values to admit, and how to verify path containment and package identity before calling `read()`.
 
@@ -93,7 +94,7 @@ PluginFileIdentifier::is_valid( 'con.php' );               // false
 | --- | --- | --- |
 | `MAX_PATH_BYTES` | `4096` | Maximum identifier length in bytes. |
 | `MAX_COMPONENT_BYTES` | `255` | Maximum length of each `/`-separated segment in bytes. |
-| `is_valid()` | `PluginFileIdentifier::is_valid( string $value ): bool` | Non-empty, ends in `.php` (case-insensitive), every `/`-separated segment starts with an ASCII letter or digit and contains only `[A-Za-z0-9._-]`, no trailing dot, and no Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without a dot extension, ASCII case-insensitive). |
+| `is_valid()` | `PluginFileIdentifier::is_valid( string $value ): bool` | Non-empty, ends in `.php` (case-insensitive), every `/`-separated segment starts with an ASCII letter or digit and contains only `[A-Za-z0-9._-]`, no trailing dot, and no Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, with or without a dot extension, ASCII case-insensitive). |
 
 Filename case and directory depth are preserved. Callers still enforce depth limits, containment inside the plugins directory, and exact filename equality.
 
@@ -119,15 +120,29 @@ When `$path` is a local regular file, it returns an array of integers with the k
 
 ## TargetWorkingCopy
 
-Checks whether a local target folder directly contains a version-control working-copy marker.
+Checks whether a local target folder is symlinked, directly contains a version-control working-copy marker, or sits inside a version-control checkout (including resolved symlink ancestors and optional extra roots such as `ABSPATH`).
 
 ```php
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 
-$is_vcs = TargetWorkingCopy::is_working_copy( '/path/to/installed/plugin' ); // bool
+$is_vcs  = TargetWorkingCopy::is_working_copy( '/path/to/installed/plugin' ); // bool
+$refusal = TargetWorkingCopy::target_refusal(
+	'/path/to/installed/plugin',
+	allow_parent_vcs_checkout: false,
+	extra_ancestor_roots: array( ABSPATH )
+); // null | 'target_symlink' | 'target_working_copy' | 'parent_vcs_checkout'
 ```
 
-`TargetWorkingCopy::is_working_copy( string $folder ): bool` checks directly inside `$folder` for `.git`, `.svn`, `.hg`, or `.bzr` (files, directories, or symlinks, including dangling links). It returns `false` before calling the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`). It does not walk ancestor directories.
+| Constant / Method | Signature / Value | Contract |
+| --- | --- | --- |
+| `MARKERS` | `['.git', '.svn', '.hg', '.bzr']` | Direct VCS markers checked on local directories (files, directories, or symlinks, including dangling links). |
+| `TARGET_REFUSALS` | `['target_symlink', 'target_working_copy', 'parent_vcs_checkout']` | Closed vocabulary returned by `target_refusal()`. |
+| `is_working_copy()` | `TargetWorkingCopy::is_working_copy( string $folder ): bool` | Checks directly inside `$folder` for any marker in `MARKERS`. Does not walk ancestor directories. |
+| `is_symlinked_target()` | `TargetWorkingCopy::is_symlinked_target( string $folder ): bool` | Strips trailing separators (preserving filesystem roots) and returns `true` when `$folder` itself is a symlink (live or dangling). |
+| `has_ancestor_working_copy()` | `TargetWorkingCopy::has_ancestor_working_copy( string $folder, array $extra_roots = array() ): bool` | Walks logical ancestors above `$folder`, resolved ancestors of `realpath($folder)` and each symlinked ancestor, and any valid local paths in `$extra_roots` plus their ancestors. Never checks direct markers inside `$folder` or `realpath($folder)` itself. Suppresses expected `open_basedir` warnings above webroot. |
+| `target_refusal()` | `TargetWorkingCopy::target_refusal( string $folder, bool $allow_parent_vcs_checkout = false, array $extra_ancestor_roots = array() ): ?string` | Evaluates symlink, direct working-copy, and ancestor checks in order. Returns `'target_symlink'` or `'target_working_copy'` even when `$allow_parent_vcs_checkout` is `true`, returns `'parent_vcs_checkout'` only when `$allow_parent_vcs_checkout` is `false`, and returns `null` when none of these guards refuse the path. |
+
+All four methods return `false` (or `null` for `target_refusal()`) before touching the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`).
 
 ## HttpTransferPolicy
 
@@ -153,7 +168,7 @@ $wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
 | `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, URLs over `4,096` bytes (`MAX_URL_BYTES`), invalid/empty ports, and (when `$allow_path` is `false`) any path (including a trailing slash) or query string. IP literals are rejected unless `$allow_ip_hosts` is `true`. Single-label hosts such as `localhost` are always rejected. |
 | `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins (no paths or trailing slashes), failing closed (`null`) if empty or if any single entry is invalid. |
 | `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` is at most `MAX_URL_BYTES` (`4,096` bytes) and has a valid HTTPS origin present in the non-empty allowlist. |
-| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Job-Token`, `Deploy-Token`, `Proxy-Authorization`, `Cookie`, and any additional vendor-specific header names passed via `$extra_names` (such as `X-Api-Key`). Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
+| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Job-Token`, `Deploy-Token`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-GitLab-Token` (`SENSITIVE_HEADERS`), and any additional custom or vendor-specific credential header names passed via `$extra_names` (such as `X-Custom-Token`). Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
 | `is_redirect_status()` | `HttpTransferPolicy::is_redirect_status( int $status ): bool` | Matches `301`, `302`, `303`, `307`, and `308`. |
 | `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist, while strictly rejecting empty `Location` values, `#` fragments, and URLs over `MAX_URL_BYTES` (`4,096` bytes). Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty or contains any invalid entry (even on same-origin hops), or when either the current or target origin is outside `$credential_origins`. |
 | `parse_retry_after()` | `HttpTransferPolicy::parse_retry_after( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative integer delta-seconds or exact RFC 7231 IMF-fixdate HTTP-dates, clamped to `[0, $max_seconds]`. |
@@ -188,7 +203,7 @@ Construct with `new WordPressUpdaterLock( ?object $wpdb = null, ?callable $clock
 | `token_timestamp()` | `WordPressUpdaterLock::token_timestamp( mixed $token ): ?int` | Parses a positive WordPress integer timestamp or 27-digit fractional RAN token without float coercion or overflow; rejects `'0'`, leading zeros, negative values, and non-strings. |
 | `is_live_token()` | `WordPressUpdaterLock::is_live_token( mixed $token, ?int $now = null, int $timeout = 3600 ): bool` | Returns `true` when `$token` is valid and newer than `$now - $timeout`. Throws `InvalidArgumentException` when `$timeout` isn't positive. |
 | `acquire()` | `$lock->acquire(): string` | Refuses acquisition when an unexpired or malformed `core_updater.lock` row is present, inserts a unique fractional `auto_updater.lock` row (`autoload = 'off'`), reclaims only valid expired `auto_updater.lock` rows via exact-token delete, and re-checks `core_updater.lock` after insert (rolling back on conflict). Never deletes `core_updater.lock`. |
-| `release()` | `$lock->release( string $token ): bool` | Deletes `auto_updater.lock` only when `CAST(option_value AS BINARY)` matches `$token` in the token's recorded scope, then clears `auto_updater.lock` and `notoptions` from that site's object cache. Returns `true` if it removed your lock, and `false` if the stored lock was no longer yours. |
+| `release()` | `$lock->release( string $token ): bool` | Deletes `auto_updater.lock` only when `CAST(option_value AS BINARY)` matches `$token` in the token's recorded scope, then clears `auto_updater.lock` and `notoptions` from that site's object cache. Returns `true` if it removed your lock, and `false` if the stored lock was no longer yours. If row deletion succeeds but cache invalidation throws `lock_storage`, retrying `release()` with the same token still clears the cached lock in the original site scope before returning `false`. |
 | `verify()` | `$lock->verify( string $token ): bool` | Confirms `$token` is unexpired and byte-equal to the stored row in its scope. |
 | `current_token()` | `$lock->current_token(): ?string` | Returns the active unexpired `auto_updater.lock` token, or `null` when absent, expired, or invalid. |
 
@@ -196,8 +211,10 @@ Errors throw `WordPressUpdaterLockException` with a fixed message and a closed `
 
 | Reason | Meaning and what to do |
 | --- | --- |
-| `lock_held` | `auto_updater.lock` or `core_updater.lock` is in use. Try again later. |
-| `lock_token_invalid` | One of those rows holds a value this class can't read. It's never removed automatically, so waiting won't help. After checking that no update is running, delete the bad option. |
+| `lock_held` | `auto_updater.lock` is in use. Try again later. |
+| `lock_token_invalid` | `auto_updater.lock` holds a value this class can't read. It's never removed automatically, so waiting won't help. After checking that no update is running, delete the bad option. |
+| `core_lock_held` | `core_updater.lock` is in use (less than 15 minutes old), indicating a WordPress Core upgrade is running. Try again later; this class never deletes `core_updater.lock`. |
+| `core_lock_invalid` | `core_updater.lock` holds a value this class can't read. This class never deletes `core_updater.lock`; after checking that no WordPress Core upgrade is running, delete the bad option. |
 | `lock_stale_release_failed` / `lock_stale_reinsert_failed` | An expired lock couldn't be replaced. Try again. |
 | `lock_storage` | The database or cache failed, so the lock may or may not have been written or removed (`is_ambiguous()` is `true`). Don't start the update. If a row was left behind, it expires after an hour. |
 

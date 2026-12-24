@@ -13,7 +13,8 @@ return array(
 		'path_dot_segment'                => array( './plugin', 'plugin/../main.php', 'plugin/./main.php', 'plugin/..', '..' ),
 		'component_too_long'              => array( 'plugin/' . str_repeat( 'a', 256 ) ),
 		'component_trailing_dot_or_space' => array( 'plugin/main.', 'plugin/main ', 'plugin./main' ),
-		'component_reserved_name'         => array( 'plugin/con', 'plugin/NUL.txt', 'plugin/Aux.tar.gz', 'plugin/com1', 'plugin/lpt9.log', 'plugin/COM¹.png', 'plugin/lPt³' ),
+		'component_reserved_name'         => array( 'plugin/con', 'plugin/NUL.txt', 'plugin/Aux.tar.gz', 'plugin/com0', 'plugin/com1', 'plugin/lpt0', 'plugin/lpt9.log', 'plugin/CONIN$', 'plugin/CONOUT$.txt', 'plugin/nul .txt', 'plugin/CON  .php', 'plugin/COM¹.png', 'plugin/lPt³', 'plugin/com⁰.txt', 'plugin/lpt⁹.log' ),
+		'path_root_vcs_marker'            => array( 'plugin/.git', 'plugin/.git/', 'plugin/.git/HEAD', 'plugin/.GIT/config', 'plugin/.svn/entries', 'plugin/.hg', 'plugin/.bzr/branch', '.git/HEAD' ),
 	),
 	'entry_types'      => array(
 		// Each case is origin, attributes, directory.
@@ -35,7 +36,7 @@ return array(
 		'path_dot_segment'                => array( 'packages/./plugin', '..', 'packages/../plugin' ),
 		'component_too_long'              => array( 'packages/' . str_repeat( 'a', 256 ), str_repeat( 'a', 256 ) ),
 		'component_trailing_dot_or_space' => array( 'packages/plugin.', 'packages/plugin /sub', 'packages/x. /sub' ),
-		'component_reserved_name'         => array( 'con.txt', 'packages/CON', 'packages/nul.php', 'packages/COM1', 'packages/lpt¹' ),
+		'component_reserved_name'         => array( 'con.txt', 'packages/CON', 'packages/nul.php', 'packages/COM0', 'packages/COM1', 'packages/lpt0', 'packages/CONIN$', 'packages/conout$.txt', 'packages/nul .txt', 'packages/lpt¹', 'packages/com⁰.txt', 'packages/lpt⁹' ),
 		'path_encoded_traversal'          => array( 'packages/%2e%2e', 'packages/%252e', 'packages%2fplugin', 'packages%5cplugin', '%2e' ),
 		'path_encoded_drive_letter'       => array( 'C%3A/packages', '%43:/packages', 'C%253A/packages' ),
 		'path_encoded_control_character'  => array( 'packages/plug%00in', 'packages/plug%2500in', 'packages/%0a', 'packages/%E2%80%AEplugin' ),

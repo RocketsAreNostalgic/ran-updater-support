@@ -36,7 +36,7 @@ A real ZIP needs a few more checks. [Archives](https://github.com/RocketsAreNost
 
 ## Add it to your project
 
-You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress.
+You need PHP 8.2 or newer (with `ext-filter` and `ext-hash`) and Composer. You don't need WordPress.
 
 The package isn't on Packagist yet, so add its GitHub repository to your `composer.json`:
 

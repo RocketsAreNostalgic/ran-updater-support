@@ -116,7 +116,8 @@ Whole-name checks run first, followed by per-component checks from left to right
 | `path_dot_segment` | Any component is `.` or `..`. |
 | `component_too_long` | Any component exceeds `MAX_COMPONENT_BYTES` (255 bytes). |
 | `component_trailing_dot_or_space` | Any component ends with `.` or an ASCII space (`' '`). |
-| `component_reserved_name` | Any component matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, or `com`/`lpt` with superscripts `¹`, `²`, `³`), with or without a dot extension, case-insensitive. |
+| `component_reserved_name` | Any component matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `conin$`, `conout$`, `com0`–`com9`, `lpt0`–`lpt9`, or `com`/`lpt` with Unicode superscript digits `⁰`–`⁹`), with optional spaces before a dot extension (such as `nul .txt`), case-insensitive. |
+| `path_root_vcs_marker` | The archive root itself or a direct child of the package root is a VCS marker (`ArchiveSafety::VCS_MARKERS`: `.git`, `.svn`, `.hg`, or `.bzr`, ASCII case-insensitive), such as `plugin/.git` or `plugin/.git/HEAD`. Non-VCS dotfiles (such as `.gitignore` or `.github/`) and nested subdirectory markers remain admitted. Use `ArchiveSafety::is_vcs_marker()` to check a single segment directly. |
 
 The reserved-name and punctuation rules follow [Microsoft's Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file). These are archive admission budgets; the installer must still check its actual destination and filesystem limits.
 

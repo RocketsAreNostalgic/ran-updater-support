@@ -32,6 +32,7 @@ tells you what's wrong without repeating the name.
 | Streaming a local ZIP entry | `ZipArchiveInspector::stream_entry()` (`reason`) | `ZipArchiveInspector::STREAM_FAILURES` |
 | A path inside a repository | `InvalidRepositoryPathException`, with `reason()` | `InvalidRepositoryPathException::REASONS` |
 | A package's folder setting | `InvalidArgumentException`. If the path was wrong, the exception above is inside it. | As above |
+| A target folder working-copy or symlink guard | `TargetWorkingCopy::target_refusal()` | `TargetWorkingCopy::TARGET_REFUSALS` |
 | A temporary archive file | `TemporaryArchiveException`, with `reason()` | `TemporaryArchiveException::REASONS` |
 | WordPress's update lock | `WordPressUpdaterLockException`, with `reason()` | `WordPressUpdaterLockException::REASONS` |
 

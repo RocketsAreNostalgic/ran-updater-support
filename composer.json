@@ -25,6 +25,7 @@
   ],
   "require": {
     "php": "^8.2",
+    "ext-filter": "*",
     "ext-hash": "*"
   },
   "suggest": {

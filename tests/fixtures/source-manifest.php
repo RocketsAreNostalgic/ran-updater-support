@@ -17,16 +17,16 @@ return array(
 	'namespace' => 'RAN\\UpdaterSupport\\V1',
 	'files'     => array(
 		'ArchiveSafety.php'                  => array(
-			'sha256' => '3645555872780e367dd796ef96f1990018a7ad18f638b0a43f8d8d3781f724a0',
-			'bytes'  => 15006,
+			'sha256' => '7f38d58e156a59c4abf1cc3a2063ed8582ba445f68beacfa4f76ec15f20be7a0',
+			'bytes'  => 15617,
 		),
 		'FailureText.php'                    => array(
 			'sha256' => 'd4b2e1d0e1a65398aa3272e57eb0ccc74bb4c698976172f3cc8d4732a2c74547',
 			'bytes'  => 17392,
 		),
 		'HttpTransferPolicy.php'             => array(
-			'sha256' => 'f618f85e61f8acf766d267d4027b51f21b0aee1e31f9cfcfc1b06c860d00c0fe',
-			'bytes'  => 13591,
+			'sha256' => '5b786e2999b2694b2a92bd6d2e8bc17af8cab8fd8a23f593e460d07a1b6ba935',
+			'bytes'  => 13807,
 		),
 		'InvalidRepositoryPathException.php' => array(
 			'sha256' => '6b241038b352910ee9420bc052b7e8ddc9a4f2b0062532ff3b89aeb657629d96',
@@ -53,8 +53,8 @@ return array(
 			'bytes'  => 2276,
 		),
 		'TargetWorkingCopy.php'              => array(
-			'sha256' => 'c8fc0932cb408daf25097feb9426135c01512003e235c903f53612dd0bdf1e3f',
-			'bytes'  => 878,
+			'sha256' => '55f34c0e00bc7b166b7933e80a593637fdc25ef077ccaee543bb1410a5bc0b0c',
+			'bytes'  => 6550,
 		),
 		'TemporaryArchive.php'               => array(
 			'sha256' => '0845ca9ad8671410e0f6faa93e1086e78504e52bec914863dd0607708172c13b',
@@ -69,16 +69,16 @@ return array(
 			'bytes'  => 3356,
 		),
 		'WordPressHeaders.php'               => array(
-			'sha256' => 'c302a02230179e2dd60a06a9230702c9c6926fffad1ff9552037fce8139c88a7',
-			'bytes'  => 3125,
+			'sha256' => '93bbb42f5fe4a6777824c7f1489afb0470517f7edb8853891debbd25dbcb24de',
+			'bytes'  => 3932,
 		),
 		'WordPressUpdaterLock.php'           => array(
-			'sha256' => 'e61d388c44e63e19865d51d9cc7733c4955dd1eeccce6b6fed4e441512a2b200',
-			'bytes'  => 17449,
+			'sha256' => '5803edff3e3ac8e6c8d971c18969f309885075f22c8df93b1a99d4ea8d1acae0',
+			'bytes'  => 17814,
 		),
 		'WordPressUpdaterLockException.php'  => array(
-			'sha256' => '1cd54167725caa96c8fa2558029aca27157783c1cf45ee55a26c1266f79a92c4',
-			'bytes'  => 2120,
+			'sha256' => 'd24d0b2e5c95f08685cadbdb077dd1707fe34ba280443c7d293cf756f988b1a4',
+			'bytes'  => 2324,
 		),
 		'ZipArchiveInspector.php'            => array(
 			'sha256' => '3d59f4f90315870edcb81ae9f3ee54f86ba37fbca6a6c7f7ece74db0a500981d',
