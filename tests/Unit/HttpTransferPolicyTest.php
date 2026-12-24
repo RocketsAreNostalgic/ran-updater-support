@@ -78,6 +78,11 @@ final class HttpTransferPolicyTest extends TestCase {
 	}
 
 	public function test_strips_auth_headers_case_insensitively_and_drops_malformed_names_or_values(): void {
+		self::assertSame(
+			array( 'authorization', 'private-token', 'job-token', 'deploy-token', 'proxy-authorization', 'cookie', 'x-api-key', 'x-auth-token', 'x-gitlab-token' ),
+			HttpTransferPolicy::SENSITIVE_HEADERS
+		);
+
 		$headers = array(
 			'Accept'                  => 'application/vnd.github+json',
 			'Authorization'           => 'Bearer secret-token',
@@ -92,6 +97,9 @@ final class HttpTransferPolicyTest extends TestCase {
 			'DEPLOY-TOKEN'            => 'gldt-secret',
 			'Proxy-Authorization'     => 'Basic proxy',
 			'CoOkIe'                  => 'session=secret',
+			'X-Api-Key'               => 'api-key-secret',
+			'x-auth-token'            => 'auth-token-secret',
+			'X-GitLab-Token'          => 'gitlab-token-secret',
 			'X-Custom-Token'          => 'extra-secret',
 			"X-Evil\r\nHeader"        => 'injected',
 			'X-Injected-Value'        => "x\r\nAuthorization: Bearer S",

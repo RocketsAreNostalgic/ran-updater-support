@@ -7,12 +7,14 @@ declare(strict_types=1);
 require_once dirname( __DIR__ ) . '/src/ArchiveSafety.php';
 require_once dirname( __DIR__ ) . '/src/InvalidRepositoryPathException.php';
 require_once dirname( __DIR__ ) . '/src/RepositoryRelativePath.php';
+require_once dirname( __DIR__ ) . '/src/TargetWorkingCopy.php';
 require_once dirname( __DIR__ ) . '/src/TemporaryArchiveException.php';
 require_once dirname( __DIR__ ) . '/src/ZipArchiveInspector.php';
 
 use RAN\UpdaterSupport\V1\ArchiveSafety;
 use RAN\UpdaterSupport\V1\InvalidRepositoryPathException;
 use RAN\UpdaterSupport\V1\RepositoryRelativePath;
+use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 
@@ -127,15 +129,22 @@ $legacy_normalize_path = static function ( string $name ): ?array {
 	if ( '' === $path || str_contains( $path, '//' ) ) {
 		return null;
 	}
-	foreach ( explode( '/', $path ) as $component ) {
+	$parts = explode( '/', $path );
+	foreach ( $parts as $component ) {
 		if (
 			'' === $component || '.' === $component || '..' === $component
 			|| strlen( $component ) > 255
 			|| str_ends_with( $component, '.' ) || str_ends_with( $component, ' ' )
-			|| 1 === preg_match( '/\\A(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\.|\\z)/iD', $component )
+			|| 1 === preg_match( '/\\A(?:con|prn|aux|nul|conin\\$|conout\\$|(?:com|lpt)[0-9])(?: *\\.|\\z)/iD', $component )
 		) {
 			return null;
 		}
+	}
+	if (
+		in_array( strtolower( $parts[0] ), array( '.git', '.svn', '.hg', '.bzr' ), true )
+		|| ( isset( $parts[1] ) && in_array( strtolower( $parts[1] ), array( '.git', '.svn', '.hg', '.bzr' ), true ) )
+	) {
+		return null;
 	}
 	return array(
 		'path'      => $path,
@@ -188,6 +197,9 @@ $tokens        = array(
 	'com0',
 	'lpt9.x',
 	'lpt10',
+	'CONIN$',
+	'nul .txt',
+	'.git',
 	'console',
 	'a\\b',
 	'\\',
@@ -403,7 +415,7 @@ $legacy_repository_path = static function ( string $value ): ?string {
 		if (
 			'' === $segment || '.' === $segment || '..' === $segment
 			|| str_ends_with( $segment, '.' ) || str_ends_with( $segment, ' ' )
-			|| 1 === preg_match( '/\A(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\.|\z)/iu', $segment )
+			|| 1 === preg_match( '/\A(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\x{00B2}\x{00B3}\x{00B9}\x{2070}\x{2074}-\x{2079}])(?: *\.|\z)/iu', $segment )
 		) {
 			return null;
 		}
@@ -582,6 +594,7 @@ foreach (
 		ArchiveSafety::COLLISION_FAILURES,
 		ArchiveSafety::COLLISION_KEY_FAILURES,
 		InvalidRepositoryPathException::REASONS,
+		TargetWorkingCopy::TARGET_REFUSALS,
 		TemporaryArchiveException::REASONS,
 		ZipArchiveInspector::OPEN_FAILURES,
 		ZipArchiveInspector::SCAN_FAILURES,

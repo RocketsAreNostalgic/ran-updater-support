@@ -244,14 +244,37 @@ final class ArchivePolicyTest extends TestCase {
 	public function test_component_failure_unifies_segment_safety_checks(): void {
 		self::assertNull( ArchiveSafety::component_failure( 'plugin-name' ) );
 		self::assertNull( ArchiveSafety::component_failure( 'console' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'conin' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'conout' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'com10' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'lpt10' ) );
+		self::assertNull( ArchiveSafety::component_failure( 'con file.txt' ) );
 		self::assertSame( 'path_empty_component', ArchiveSafety::component_failure( '' ) );
 		self::assertSame( 'path_dot_segment', ArchiveSafety::component_failure( '.' ) );
 		self::assertSame( 'path_dot_segment', ArchiveSafety::component_failure( '..' ) );
 		self::assertSame( 'component_too_long', ArchiveSafety::component_failure( str_repeat( 'a', 256 ) ) );
 		self::assertSame( 'component_trailing_dot_or_space', ArchiveSafety::component_failure( 'file.' ) );
 		self::assertSame( 'component_trailing_dot_or_space', ArchiveSafety::component_failure( 'file ' ) );
-		self::assertSame( 'component_reserved_name', ArchiveSafety::component_failure( 'con.txt' ) );
-		self::assertSame( 'component_reserved_name', ArchiveSafety::component_failure( 'COM¹.png' ) );
+		foreach ( array( 'con.txt', 'COM0', 'lpt0.log', 'CONIN$', 'conout$.txt', 'nul .txt', 'CON   .php', 'COM¹.png', 'com⁰.txt', 'lpt⁹.dat' ) as $reserved ) {
+			self::assertSame( 'component_reserved_name', ArchiveSafety::component_failure( $reserved ), $reserved );
+		}
+	}
+
+	public function test_root_vcs_markers_are_rejected_without_blocking_non_vcs_or_nested_paths(): void {
+		self::assertSame( array( '.git', '.svn', '.hg', '.bzr' ), ArchiveSafety::VCS_MARKERS );
+		foreach ( array( '.git', '.GIT', '.svn', '.Hg', '.BZR' ) as $marker ) {
+			self::assertTrue( ArchiveSafety::is_vcs_marker( $marker ), $marker );
+		}
+		foreach ( array( '.gitignore', '.gitattributes', '.github', '.gitmodules', 'git', '.svnignore' ) as $safe ) {
+			self::assertFalse( ArchiveSafety::is_vcs_marker( $safe ), $safe );
+		}
+		foreach ( array( 'pkg/.git', 'pkg/.git/', 'pkg/.git/HEAD', 'pkg/.GIT/config', 'pkg/.svn/entries', 'pkg/.hg', 'pkg/.bzr/branch', '.git/HEAD' ) as $blocked ) {
+			self::assertSame( 'path_root_vcs_marker', ArchiveSafety::path_failure( $blocked ), $blocked );
+			self::assertNull( ArchiveSafety::normalize_path( $blocked ), $blocked );
+		}
+		foreach ( array( 'pkg/.gitignore', 'pkg/.gitattributes', 'pkg/.github/workflows/ci.yml', 'pkg/vendor/lib/.git/HEAD' ) as $allowed ) {
+			self::assertNull( ArchiveSafety::path_failure( $allowed ), $allowed );
+		}
 	}
 
 	public function test_collision_key_handles_ascii_fast_path_and_unicode_normalization(): void {

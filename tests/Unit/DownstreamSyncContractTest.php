@@ -77,7 +77,6 @@ final class DownstreamSyncContractTest extends TestCase {
 			'LICENSE',
 			'NOTICE.md',
 			'README.md',
-			'SECURITY.md',
 			'SUPPORT.md',
 		);
 
@@ -98,8 +97,10 @@ final class DownstreamSyncContractTest extends TestCase {
 			'.github',
 			'.phpcs.xml',
 			'AGENTS.md',
+			'CHANGELOG.md',
 			'CONTRIBUTING.md',
 			'RELEASING.md',
+			'SECURITY.md',
 			'composer.lock',
 			'phpstan.neon',
 			'phpstan-maintained.neon',

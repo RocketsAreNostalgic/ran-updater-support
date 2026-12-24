@@ -32,7 +32,7 @@ $repo_path = RepositoryRelativePath::normalize( ' plugins/MyPlugin/ ' );     // 
 - First byte is an ASCII letter or digit (`A`–`Z`, `a`–`z`, `0`–`9`).
 - Remaining bytes are ASCII letters, digits, dots (`.`), underscores (`_`), or hyphens (`-`).
 - Does not end with a dot (`.`).
-- Is not a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, with or without a dot extension, ASCII case-insensitive).
+- Is not a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com0`–`com9`, `lpt0`–`lpt9`, with or without a dot extension, ASCII case-insensitive).
 
 Admitted names keep their case without trimming or folding: `MyPlugin` and `myplugin` are distinct names. This check is an admission rule; it does not guarantee filesystem portability or replace `ArchiveSafety` checks.
 
@@ -146,7 +146,7 @@ The message never contains the input path. Construct it with `new InvalidReposit
 | `path_dot_segment` | Any segment is `.` or `..`. |
 | `component_too_long` | Any segment exceeds `MAX_COMPONENT_BYTES` (255 bytes). |
 | `component_trailing_dot_or_space` | Any segment ends with `.` or an ASCII space (`' '`). |
-| `component_reserved_name` | Any segment matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `com1`–`com9`, `lpt1`–`lpt9`, or superscript `¹`/`²`/`³`), with or without a dot extension. |
+| `component_reserved_name` | Any segment matches a Windows reserved device name (`con`, `prn`, `aux`, `nul`, `conin$`, `conout$`, `com0`–`com9`, `lpt0`–`lpt9`, or `com`/`lpt` with Unicode superscript digits `⁰`–`⁹`), with optional spaces before a dot extension (such as `nul .txt`). |
 | `path_encoded_traversal` | After one or more `rawurldecode()` passes, a segment equals `.` or `..`, or contains `/` or `\`. |
 | `path_encoded_drive_letter` | After one or more `rawurldecode()` passes, the **first** segment starts with an ASCII drive letter and colon. |
 | `path_encoded_control_character` | After one or more `rawurldecode()` passes, a segment contains an ASCII control byte (`0x00`–`0x1F`, `0x7F`) or Unicode control/format/separator character. |

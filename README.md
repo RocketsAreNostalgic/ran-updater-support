@@ -36,7 +36,7 @@ A real ZIP needs a few more checks. [Archives](https://github.com/RocketsAreNost
 
 ## Add it to your project
 
-You need PHP 8.2 or newer (with `ext-hash`) and Composer. You don't need WordPress.
+You need PHP 8.2 or newer (with `ext-filter` and `ext-hash`) and Composer. You don't need WordPress.
 
 The package isn't on Packagist yet, so add its GitHub repository to your `composer.json`:
 
@@ -71,7 +71,7 @@ ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstr
 | Change an error code, or what text is allowed | [Reporting failures](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-reporting.md) |
 | Suggest a change | [Contributing](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/CONTRIBUTING.md) |
 | Ask a question or report a bug | [Support](SUPPORT.md) |
-| Report a security problem | [Security](SECURITY.md), in private |
+| Report a security problem | [Security](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/SECURITY.md), in private |
 | See how a version is released | [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/RELEASING.md) |
 
 ## License

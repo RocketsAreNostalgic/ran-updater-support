@@ -242,6 +242,35 @@ final class WordPressHeadersTest extends TestCase {
 		WordPressHeaders::parse( "/** Version: 1.0 */\n", array( 'Version' => 'Version' ) );
 	}
 
+	public function test_first_duplicate_scans_full_8kib_window_across_comment_blocks(): void {
+		$labels = array(
+			'Name'      => 'Plugin Name',
+			'UpdateURI' => 'Update URI',
+			'Version'   => 'Version',
+		);
+
+		// Unique headers across separate comment blocks return null.
+		$clean = "<?php\n/*\n * Plugin Name: Example\n * Version: 1.0.0\n */\nconst RAN_CODE = 1;\n/*\n * Update URI: https://example.org/plugin\n */\n";
+		self::assertNull( WordPressHeaders::first_duplicate( $clean, $labels ) );
+		self::assertNull( WordPressHeaders::first_duplicate( $clean, array() ) );
+
+		// Duplicate header after executable code within the first 8 KiB is detected (matching WordPress Core get_file_data() scope).
+		$split_dup = "<?php\n/*\n * Plugin Name: Example\n * Version: 1.0.0\n */\ndefine( 'RAN_LOADED', true );\n/*\n * VERSION: 2.0.0\n */\n";
+		self::assertSame( 'Version', WordPressHeaders::first_duplicate( $split_dup, $labels ) );
+
+		// Identical values and empty duplicates are still reported in caller's $labels key order.
+		$multi_dup = "<?php\n/*\n * Plugin Name: Example\n * Version: 1.0.0\n * Update URI:\n */\n/*\n * Update URI:\n * Version: 1.0.0\n */\n";
+		self::assertSame( 'UpdateURI', WordPressHeaders::first_duplicate( $multi_dup, $labels ) );
+
+		// A second occurrence starting strictly past the 8 KiB raw window is ignored.
+		$first_line = "<?php\n/*\n * Plugin Name: Example\n * Version: 1.0.0\n */\n";
+		$inside     = $first_line . str_repeat( 'a', WordPressHeaders::MAX_BYTES - strlen( $first_line ) - strlen( "\nVersion: 2" ) ) . "\nVersion: 2";
+		$outside    = $first_line . str_repeat( 'a', WordPressHeaders::MAX_BYTES - strlen( $first_line ) ) . "\nVersion: 2";
+		self::assertSame( WordPressHeaders::MAX_BYTES, strlen( $inside ) );
+		self::assertSame( 'Version', WordPressHeaders::first_duplicate( $inside, $labels ) );
+		self::assertNull( WordPressHeaders::first_duplicate( $outside, $labels ) );
+	}
+
 	private function remove_fixtures( string ...$fixtures ): void {
 		foreach ( $fixtures as $fixture ) {
 			if ( is_link( $fixture ) || file_exists( $fixture ) ) {

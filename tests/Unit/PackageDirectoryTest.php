@@ -15,7 +15,7 @@ final class PackageDirectoryTest extends TestCase {
 
 	public function test_is_valid_name_rejects_windows_reserved_names_and_trailing_dots(): void {
 		$reserved_bases = array( 'con', 'prn', 'aux', 'nul' );
-		for ( $index = 1; $index <= 9; ++$index ) {
+		for ( $index = 0; $index <= 9; ++$index ) {
 			$reserved_bases[] = 'com' . $index;
 			$reserved_bases[] = 'lpt' . $index;
 		}
@@ -48,8 +48,6 @@ final class PackageDirectoryTest extends TestCase {
 			'plugin',
 			'MixedCaseTheme',
 			'My.Plugin_2-',
-			'com0',
-			'lpt0',
 			'com10',
 			'lpt10',
 			'console',
