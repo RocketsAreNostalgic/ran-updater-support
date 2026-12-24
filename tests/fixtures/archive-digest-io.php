@@ -18,6 +18,9 @@ function fopen( string $path, string $mode ) {
 	if ( TemporaryArchiveTest::$fail_open || TemporaryArchiveTest::$fail_open_on_call === $call ) {
 		return false;
 	}
+	if ( null !== TemporaryArchiveTest::$before_open_callback ) {
+		( TemporaryArchiveTest::$before_open_callback )( $path, $mode, $call );
+	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the native test fixture and record the handle for close assertions.
 	$handle = \fopen( $path, $mode );
 	if ( false !== $handle ) {
@@ -83,12 +86,57 @@ function hash_update_stream( HashContext $context, $stream, int $length = -1 ): 
 }
 
 /**
+ * Optionally intercept stream_copy_to_stream() in isolated TemporaryArchive copy tests.
+ *
+ * @param resource $from   Source handle.
+ * @param resource $to     Destination handle.
+ */
+function stream_copy_to_stream( $from, $to, ?int $length = null ): int|false {
+	if ( null !== TemporaryArchiveTest::$stream_copy_override ) {
+		return ( TemporaryArchiveTest::$stream_copy_override )( $from, $to, $length );
+	}
+	return null === $length ? \stream_copy_to_stream( $from, $to ) : \stream_copy_to_stream( $from, $to, $length );
+}
+
+/**
+ * Optionally fail fflush() in isolated TemporaryArchive copy tests.
+ *
+ * @param resource $stream Open fixture handle.
+ */
+function fflush( $stream ): bool {
+	if ( TemporaryArchiveTest::$fail_fflush ) {
+		return false;
+	}
+	return \fflush( $stream );
+}
+
+/**
+ * Optionally intercept fclose() in isolated TemporaryArchive copy tests.
+ *
+ * @param resource $stream Open fixture handle.
+ */
+function fclose( $stream ): bool {
+	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Delegate to native fclose() in this isolated test probe.
+	$closed = \fclose( $stream );
+	if ( null !== TemporaryArchiveTest::$after_fclose_callback ) {
+		( TemporaryArchiveTest::$after_fclose_callback )( $stream );
+	}
+	if ( TemporaryArchiveTest::$fail_fclose ) {
+		return false;
+	}
+	return $closed;
+}
+
+/**
  * Optionally emit a native warning during unlink() in isolated TemporaryArchive tests.
  */
 function unlink( string $path ): bool {
 	if ( TemporaryArchiveTest::$warn_on_unlink ) {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_trigger_error, WordPress.Security.EscapeOutput.OutputNotEscaped -- Simulate a native unlink() warning carrying a filesystem path for cleanup-boundary tests.
 		trigger_error( 'unlink(' . $path . '): Permission denied', E_USER_WARNING );
+		return false;
+	}
+	if ( TemporaryArchiveTest::$fail_unlink ) {
 		return false;
 	}
 	// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Delegate to native unlink() in this isolated test probe.

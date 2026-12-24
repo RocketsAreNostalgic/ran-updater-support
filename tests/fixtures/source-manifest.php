@@ -57,12 +57,12 @@ return array(
 			'bytes'  => 878,
 		),
 		'TemporaryArchive.php'               => array(
-			'sha256' => '149efcfc05876ff45ff77ffb952e550d3fd98e9dd23a2a5d4231adddf6023ec3',
-			'bytes'  => 8966,
+			'sha256' => '0845ca9ad8671410e0f6faa93e1086e78504e52bec914863dd0607708172c13b',
+			'bytes'  => 21841,
 		),
 		'TemporaryArchiveException.php'      => array(
-			'sha256' => 'e1bfde7124bf492dbef10f1aa678b1798820e99f454b5ea98b5bdd838316e6bb',
-			'bytes'  => 2304,
+			'sha256' => 'bd6376d65b9f91121542a0411ba193cafaa2537472aa2ae14a4775be077967b5',
+			'bytes'  => 2418,
 		),
 		'WordPressDirectFilesystem.php'      => array(
 			'sha256' => 'c1868e18d74d16cb2d836e622d122b87a1d57e3b890f5e23cfeacd5fd1dedc04',

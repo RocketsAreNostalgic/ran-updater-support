@@ -24,6 +24,7 @@ final class TemporaryArchiveException extends RuntimeException {
 		'archive_size_exceeded',
 		'archive_size_mismatch',
 		'read_failed',
+		'copy_failed',
 		'digest_mismatch',
 		'cleanup_failed',
 	);
@@ -35,6 +36,7 @@ final class TemporaryArchiveException extends RuntimeException {
 		'archive_size_exceeded'    => 'The acquired archive exceeds the maximum size.',
 		'archive_size_mismatch'    => 'The acquired archive size does not match the expected size.',
 		'read_failed'              => 'The temporary archive could not be read.',
+		'copy_failed'              => 'The temporary archive could not be copied to the destination.',
 		'digest_mismatch'          => 'The acquired archive digest does not match the expected digest.',
 		'cleanup_failed'           => 'The temporary archive could not be removed.',
 	);
