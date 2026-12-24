@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-beta.21](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.20...v1.0.0-beta.21) (2026-12-24)
+
+
+### Features
+
+* **archive:** add TemporaryArchive copy_to and delete_owned ([#130](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/130)) ([aa9b735](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/aa9b735e0517a8d7ecc48806d9e4ef84ec3465fd))
+
+
+### Bug Fixes
+
+* **validators:** harden shared guards and core lock codes ([#132](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/132)) ([573ed75](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/573ed75853cb10a65ed04819b52d8acbca8b9f6d))
+
 ## [1.0.0-beta.20](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.19...v1.0.0-beta.20) (2026-12-23)
 
 
