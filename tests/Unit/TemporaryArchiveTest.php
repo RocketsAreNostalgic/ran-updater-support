@@ -29,9 +29,18 @@ final class TemporaryArchiveTest extends TestCase {
 	public static bool $fail_fstat       = false;
 	public static bool $zero_inode       = false;
 	public static bool $warn_on_unlink   = false;
+	public static bool $fail_fflush      = false;
+	public static bool $fail_fclose      = false;
+	public static bool $fail_unlink      = false;
 	/** @var array<string, int> */
 	public static array $fstat_override = array();
 	public static ?int $short_hash_read = null;
+	/** @var Closure(string, string, int): void|null */
+	public static ?Closure $before_open_callback = null;
+	/** @var Closure(resource, resource, ?int): (int|false)|null */
+	public static ?Closure $stream_copy_override = null;
+	/** @var Closure(resource): void|null */
+	public static ?Closure $after_fclose_callback = null;
 
 	public function test_exception_vocabulary_is_closed_and_safe(): void {
 		$previous = new RuntimeException( 'Underlying cause.' );
@@ -737,8 +746,42 @@ final class TemporaryArchiveTest extends TestCase {
 				}
 			}
 
-			// Stream wrapper returns false; malformed expected digest throws InvalidArgumentException.
+			// In-place rewrite with different length on the same inode must be refused by delete_owned.
+			$in_place = self::allocate();
+			try {
+				self::write( $in_place, 'original' );
+				$orig_stat = RegularFileStat::read( $in_place );
+				self::assertIsArray( $orig_stat );
+				self::write( $in_place, 'rewritten-longer' );
+				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $orig_stat, hash( 'sha256', 'original' ) ) );
+				self::assertStringEqualsFile( $in_place, 'rewritten-longer' );
+
+				// Same-length in-place rewrite on the same inode (even within the same second) must also be refused when digest is supplied.
+				$same_len_stat = RegularFileStat::read( $in_place );
+				self::assertIsArray( $same_len_stat );
+				self::write( $in_place, 'REWRITTEN-LONGER' );
+				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $same_len_stat, hash( 'sha256', 'rewritten-longer' ) ) );
+				self::assertStringEqualsFile( $in_place, 'REWRITTEN-LONGER' );
+
+				// Read-only (0400) owned file has write permission restored and is unlinked cleanly.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set read-only mode to verify delete_owned chmod restoration.
+				chmod( $in_place, 0400 );
+				$ro_stat = RegularFileStat::read( $in_place );
+				self::assertIsArray( $ro_stat );
+				self::assertTrue( TemporaryArchive::delete_owned( $in_place, $ro_stat, hash( 'sha256', 'REWRITTEN-LONGER' ) ) );
+				self::assertFileDoesNotExist( $in_place );
+			} finally {
+				if ( file_exists( $in_place ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write bit before test cleanup.
+					chmod( $in_place, 0600 );
+				}
+				self::remove( $in_place );
+			}
+
+			// Stream wrapper and empty/NUL paths return false; malformed expected digest throws InvalidArgumentException.
 			self::assertFalse( TemporaryArchive::delete_owned( 'php://temp', $stat ) );
+			self::assertFalse( TemporaryArchive::delete_owned( '', $stat ) );
+			self::assertFalse( TemporaryArchive::delete_owned( $owned . "\0x", $stat ) );
 			try {
 				TemporaryArchive::delete_owned( $owned, $stat, 'not-a-sha256' );
 				self::fail( 'Invalid digest format was accepted.' );
@@ -785,11 +828,90 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertSame( 0, $dest_stat['ino'] );
 			self::assertStringEqualsFile( $destination, $payload );
 
-			// Zero-inode delete_owned refuses wrong digest, then removes with exact digest.
+			// Zero-inode delete_owned refuses omitted digest on non-empty files and wrong digest, then removes with exact digest.
+			self::assertFalse( TemporaryArchive::delete_owned( $destination, $dest_stat, null ) );
+			self::assertFileExists( $destination );
 			self::assertFalse( TemporaryArchive::delete_owned( $destination, $dest_stat, hash( 'sha256', 'wrong' ) ) );
 			self::assertFileExists( $destination );
 			self::assertTrue( TemporaryArchive::delete_owned( $destination, $dest_stat, $digest ) );
 			self::assertFileDoesNotExist( $destination );
+
+			// Zero-inode empty file (size === 0) may be unlinked with a null digest.
+			$zero_empty      = self::allocate();
+			$zero_empty_stat = RegularFileStat::read( $zero_empty );
+			self::assertIsArray( $zero_empty_stat );
+			self::assertSame( 0, $zero_empty_stat['size'] );
+			self::assertTrue( TemporaryArchive::delete_owned( $zero_empty, $zero_empty_stat, null ) );
+			self::assertFileDoesNotExist( $zero_empty );
+
+			// Zero-inode foreign replacement during a short copy must leave the foreign file untouched on rollback.
+			$zero_race = $source . '-zero-foreign.zip';
+			try {
+				self::$stream_copy_override = static function ( $from, $to, ?int $length ) use ( $zero_race ): int {
+					unset( $from, $length );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write partial bytes to the owned open handle before foreign path replacement.
+					fwrite( $to, 'PART' );
+					$foreign = $zero_race . '.tmp';
+					self::write( $foreign, 'FOREIGN_CONTENT' );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace destination path with a foreign file on the same device.
+					rename( $foreign, $zero_race );
+					return 4;
+				};
+				try {
+					TemporaryArchive::copy_to( $source, $zero_race, strlen( $payload ), $digest );
+					self::fail( 'Short copy with foreign replacement was accepted.' );
+				} catch ( TemporaryArchiveException $e ) {
+					self::assertSame( 'archive_size_mismatch', $e->reason() );
+					self::assertFileExists( $zero_race );
+					self::assertStringEqualsFile( $zero_race, 'FOREIGN_CONTENT' );
+				}
+			} finally {
+				self::$stream_copy_override = null;
+				self::remove( $zero_race );
+			}
+
+			// Zero-inode partial write failure (no foreign replacement) must roll back the partial destination cleanly.
+			$zero_partial = $source . '-zero-partial.zip';
+			try {
+				self::$stream_copy_override = static function ( $from, $to, ?int $length ): false {
+					unset( $from, $length );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write partial bytes before simulating stream copy failure.
+					fwrite( $to, 'PART' );
+					return false;
+				};
+				try {
+					TemporaryArchive::copy_to( $source, $zero_partial, strlen( $payload ), $digest );
+					self::fail( 'Failed zero-inode partial write was accepted.' );
+				} catch ( TemporaryArchiveException $e ) {
+					self::assertSame( 'copy_failed', $e->reason() );
+					self::assertFileDoesNotExist( $zero_partial );
+				}
+			} finally {
+				self::$stream_copy_override = null;
+				self::remove( $zero_partial );
+			}
+
+			// Zero-inode same-size replacement right after close must fail closed and not return verified success.
+			$zero_post_close = $source . '-zero-post-close.zip';
+			try {
+				$tampered                    = str_repeat( 'Z', strlen( $payload ) );
+				$closed_once                 = false;
+				self::$after_fclose_callback = static function () use ( $zero_post_close, $tampered, &$closed_once ): void {
+					if ( ! $closed_once && is_file( $zero_post_close ) ) {
+						$closed_once = true;
+						self::write( $zero_post_close, $tampered );
+					}
+				};
+				try {
+					TemporaryArchive::copy_to( $source, $zero_post_close, strlen( $payload ), $digest );
+					self::fail( 'Zero-inode post-close replacement was accepted.' );
+				} catch ( TemporaryArchiveException $e ) {
+					self::assertSame( 'digest_mismatch', $e->reason() );
+				}
+			} finally {
+				self::$after_fclose_callback = null;
+				self::remove( $zero_post_close );
+			}
 
 			// Zero-inode digest mismatch rolls back the partial destination copy cleanly.
 			try {
@@ -820,10 +942,12 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $rollback );
 			}
 
-			// fstat mismatch (size or non-regular mode) on opened source descriptor fails closed as archive_identity_changed.
+			// fstat mismatch (size, mode, dev, ino) on opened source descriptor fails closed as archive_identity_changed.
 			foreach ( array(
 				array( 'size' => strlen( $payload ) + 5 ),
 				array( 'mode' => 0010600 ),
+				array( 'dev' => $source_stat['dev'] + 1 ),
+				array( 'ino' => 999999 ),
 			) as $override ) {
 				self::$fstat_override = $override;
 				try {
@@ -838,10 +962,185 @@ final class TemporaryArchiveTest extends TestCase {
 			}
 		} finally {
 			restore_error_handler();
-			self::$zero_inode     = false;
-			self::$fstat_override = array();
+			self::$zero_inode            = false;
+			self::$fstat_override        = array();
+			self::$stream_copy_override  = null;
+			self::$after_fclose_callback = null;
 			self::remove( $rollback );
 			self::remove( $destination );
+			self::remove( $source );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_copy_to_and_delete_owned_real_inode_race_and_io_fault_guards(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
+
+		$source  = self::allocate();
+		$payload = 'real inode archive payload';
+		$digest  = hash( 'sha256', $payload );
+		$target  = $source . '-target.zip';
+		try {
+			self::write( $source, $payload );
+
+			// 1. Destination appearing between lstat() and fopen('x+b') must fail closed without overwriting.
+			self::$before_open_callback = static function ( string $path ) use ( $target ): void {
+				if ( $path === $target ) {
+					self::write( $target, 'raced-existing' );
+				}
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Raced existing destination was overwritten.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'copy_failed', $e->reason() );
+				self::assertStringEqualsFile( $target, 'raced-existing' );
+			} finally {
+				self::$before_open_callback = null;
+				self::remove( $target );
+			}
+
+			// 2. Short write on real inode rolls back partial file cleanly.
+			self::$stream_copy_override = static function ( $from, $to ): int {
+				unset( $from );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Simulate truncated stream write.
+				fwrite( $to, 'AB' );
+				return 2;
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Short copy was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'archive_size_mismatch', $e->reason() );
+				self::assertFileDoesNotExist( $target );
+			} finally {
+				self::$stream_copy_override = null;
+				self::remove( $target );
+			}
+
+			// 3. Oversized stream copy exceeds limit and rolls back cleanly.
+			self::$stream_copy_override = static function ( $from, $to ) use ( $payload ): int {
+				unset( $from );
+				$extra = $payload . '!';
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Simulate extra byte beyond expected limit.
+				fwrite( $to, $extra );
+				return strlen( $extra );
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest, strlen( $payload ) );
+				self::fail( 'Oversized stream copy was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'archive_size_exceeded', $e->reason() );
+				self::assertFileDoesNotExist( $target );
+			} finally {
+				self::$stream_copy_override = null;
+				self::remove( $target );
+			}
+
+			// 4. fflush() failure throws copy_failed and rolls back cleanly.
+			self::$fail_fflush = true;
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Failed fflush was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'copy_failed', $e->reason() );
+				self::assertFileDoesNotExist( $target );
+			} finally {
+				self::$fail_fflush = false;
+				self::remove( $target );
+			}
+
+			// 5. fclose() failure throws copy_failed and rolls back cleanly.
+			self::$fail_fclose = true;
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Failed fclose was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'copy_failed', $e->reason() );
+				self::assertFileDoesNotExist( $target );
+			} finally {
+				self::$fail_fclose = false;
+				self::remove( $target );
+			}
+
+			// 6. Same-size in-place rewrite after close fails closed as digest_mismatch.
+			$tampered                    = str_repeat( 'X', strlen( $payload ) );
+			$rewrote                     = false;
+			self::$after_fclose_callback = static function () use ( $target, $tampered, &$rewrote ): void {
+				if ( ! $rewrote && is_file( $target ) ) {
+					$rewrote = true;
+					self::write( $target, $tampered );
+				}
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Post-close in-place rewrite was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'digest_mismatch', $e->reason() );
+			} finally {
+				self::$after_fclose_callback = null;
+				self::remove( $target );
+			}
+
+			// 7. Post-close foreign replacement fails closed as archive_identity_changed and leaves foreign file intact.
+			$swapped                     = false;
+			self::$after_fclose_callback = static function () use ( $target, &$swapped ): void {
+				if ( ! $swapped && is_file( $target ) ) {
+					$swapped = true;
+					$foreign = $target . '.foreign';
+					self::write( $foreign, 'foreign-after-close' );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Replace destination with a distinct inode right after close.
+					rename( $foreign, $target );
+				}
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Post-close foreign replacement was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'archive_identity_changed', $e->reason() );
+				self::assertFileExists( $target );
+				self::assertStringEqualsFile( $target, 'foreign-after-close' );
+			} finally {
+				self::$after_fclose_callback = null;
+				self::remove( $target );
+			}
+
+			// 8. delete_owned() returns false when unlink() fails and preserves 0400 POSIX custody metadata so a later retry still succeeds.
+			$keep = self::allocate();
+			try {
+				self::write( $keep, 'keep-on-unlink-fail' );
+				if ( 'Windows' !== PHP_OS_FAMILY ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify POSIX delete_owned() does not mutate 0400 mode before a failed unlink().
+					chmod( $keep, 0400 );
+				}
+				$keep_stat   = RegularFileStat::read( $keep );
+				$keep_digest = hash( 'sha256', 'keep-on-unlink-fail' );
+				self::assertIsArray( $keep_stat );
+				self::$fail_unlink = true;
+				self::assertFalse( TemporaryArchive::delete_owned( $keep, $keep_stat, $keep_digest ) );
+				self::assertFileExists( $keep );
+				self::assertSame( $keep_stat, RegularFileStat::read( $keep ) );
+
+				self::$fail_unlink = false;
+				self::assertTrue( TemporaryArchive::delete_owned( $keep, $keep_stat, $keep_digest ) );
+				self::assertFileDoesNotExist( $keep );
+			} finally {
+				self::$fail_unlink = false;
+				if ( file_exists( $keep ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write bit before test cleanup.
+					chmod( $keep, 0600 );
+				}
+				self::remove( $keep );
+			}
+		} finally {
+			self::$before_open_callback  = null;
+			self::$stream_copy_override  = null;
+			self::$after_fclose_callback = null;
+			self::$fail_fflush           = false;
+			self::$fail_fclose           = false;
+			self::$fail_unlink           = false;
+			self::remove( $target );
 			self::remove( $source );
 		}
 	}

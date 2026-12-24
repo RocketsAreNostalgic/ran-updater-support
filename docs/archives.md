@@ -325,7 +325,7 @@ TemporaryArchive::with_archive(
 
 ### Copying and removing verified temporary archives
 
-`TemporaryArchive::copy_to()` transfers an already-verified local archive exclusively (`x+b`, best-effort `0600`) to a new local path without buffering it in memory, re-verifies its SHA-256 digest on the written handle, and removes only the file it created if verification fails:
+`TemporaryArchive::copy_to()` transfers an already-verified local archive exclusively (`x+b`, best-effort `0600`) to a new local path without buffering it in memory, verifies the finalized post-close file snapshot and SHA-256 digest on disk, and removes only the file it created if verification fails:
 
 ```php
 $dest_stat = TemporaryArchive::copy_to(
@@ -339,10 +339,11 @@ $dest_stat = TemporaryArchive::copy_to(
 ```
 
 - Rejects empty paths, NUL bytes, stream wrappers (`scheme://`, `data:`), invalid bounds, and non-hex digests with `InvalidArgumentException`.
-- Rejects existing files or symlinks at `$destination` (`copy_failed`), source stat/descriptor drift (`archive_identity_changed`), size violations (`archive_empty`, `archive_size_exceeded`, `archive_size_mismatch`), and digest mismatch (`digest_mismatch`).
+- Rejects existing files or symlinks at `$destination` (`copy_failed`), source or post-close destination drift (`archive_identity_changed`), size violations (`archive_empty`, `archive_size_exceeded`, `archive_size_mismatch`), and digest mismatch (`digest_mismatch`).
 - Returns the verified post-close `RegularFileStat` array for `$destination`.
+- Like `with_archive()`, callers must target a host-controlled destination directory; PHP has no descriptor-bound `fchmod`/`unlinkat` syscalls, so pathname checks cannot defeat a concurrent writer with write access to the same directory.
 
-`TemporaryArchive::delete_owned( string $path, array $expected, ?string $expected_sha256 = null ): bool` unlinks a local file only while it still matches the caller's verified `RegularFileStat` snapshot (plus `$expected_sha256` on zero-inode filesystems when supplied). It never throws on filesystem errors, returns `true` when the path is positively absent, and leaves replaced or foreign files untouched (`false`).
+`TemporaryArchive::delete_owned( string $path, array $expected, ?string $expected_sha256 = null ): bool` unlinks a local file only while it still matches the caller's full `RegularFileStat` snapshot (and `$expected_sha256` whenever supplied). On zero-inode filesystems (`ino === 0`), non-empty files require a non-null `$expected_sha256` and return `false` if omitted. It never throws on filesystem errors, returns `true` when the path is positively absent, and leaves replaced, mutated, symlinked, or foreign files untouched (`false`).
 
 ### TemporaryArchiveException
 
@@ -358,7 +359,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 | `archive_size_exceeded` | `The acquired archive exceeds the maximum size.` | Written file size exceeds `$maximum_artifact_bytes`. |
 | `archive_size_mismatch` | `The acquired archive size does not match the expected size.` | Written file size does not equal `$expected_bytes`. |
 | `read_failed` | `The temporary archive could not be read.` | Opening, `fstat()`, or streaming the expected byte count failed. |
-| `copy_failed` | `The temporary archive could not be copied to the destination.` | Exclusive creation, destination handle verification, streaming copy, flush/rewind, or closing the copy failed (including when the destination already exists or is a symlink). |
+| `copy_failed` | `The temporary archive could not be copied to the destination.` | Exclusive creation, destination handle verification, streaming copy, flush, closing, or post-close reading of the copy failed (including when the destination already exists or is a symlink). |
 | `digest_mismatch` | `The acquired archive digest does not match the expected digest.` | Computed SHA-256 does not match `$expected_sha256`. |
 | `cleanup_failed` | `The temporary archive could not be removed.` | After a successful operation, the path still exists or could not be verified as owned and unlinked. |
 
