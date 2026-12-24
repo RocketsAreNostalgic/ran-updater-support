@@ -600,89 +600,36 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertTrue( symlink( $source . '-dangling-target', $broken_link ) );
 			self::assertTrue( symlink( $source, $src_link ) );
 
-			// Existing regular file at destination must fail closed without overwriting.
-			try {
-				TemporaryArchive::copy_to( $source, $existing, strlen( $payload ), $digest );
-				self::fail( 'Existing destination was overwritten.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'copy_failed', $e->reason() );
-				self::assertStringEqualsFile( $existing, 'keep me' );
-			}
-
-			// Existing symlink at destination must fail closed without following or removing it.
-			try {
-				TemporaryArchive::copy_to( $source, $dst_link, strlen( $payload ), $digest );
-				self::fail( 'Symlink destination was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'copy_failed', $e->reason() );
-				self::assertTrue( is_link( $dst_link ) );
-				self::assertStringEqualsFile( $existing, 'keep me' );
-			}
-
-			// Broken symlink at destination must also fail closed without creating the dangling target.
-			try {
-				TemporaryArchive::copy_to( $source, $broken_link, strlen( $payload ), $digest );
-				self::fail( 'Broken symlink destination was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'copy_failed', $e->reason() );
-				self::assertTrue( is_link( $broken_link ) );
-				self::assertFileDoesNotExist( $source . '-dangling-target' );
-			}
-
-			// Symlink source must be refused as read_failed.
-			try {
-				TemporaryArchive::copy_to( $src_link, $destination, strlen( $payload ), $digest );
-				self::fail( 'Symlink source was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'read_failed', $e->reason() );
-				self::assertFileDoesNotExist( $destination );
-			}
-
-			// Expected source stat drift must be refused as archive_identity_changed.
+			// Existing files, live/broken symlinks, symlink source, drifted source stat, size bounds, digest mismatch, and empty source.
 			$source_stat = RegularFileStat::read( $source );
 			self::assertIsArray( $source_stat );
 			$drifted_stat        = $source_stat;
 			$drifted_stat['ino'] = $source_stat['ino'] + 999999;
+			$empty               = self::allocate();
 			try {
-				TemporaryArchive::copy_to( $source, $destination, strlen( $payload ), $digest, null, $drifted_stat );
-				self::fail( 'Drifted source stat was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'archive_identity_changed', $e->reason() );
-				self::assertFileDoesNotExist( $destination );
-			}
-
-			// Size exceeded vs mismatch.
-			try {
-				TemporaryArchive::copy_to( $source, $destination, 5, $digest, 5 );
-				self::fail( 'Oversized source was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'archive_size_exceeded', $e->reason() );
-				self::assertFileDoesNotExist( $destination );
-			}
-			try {
-				TemporaryArchive::copy_to( $source, $destination, 5, $digest, 50 );
-				self::fail( 'Mismatched source size was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'archive_size_mismatch', $e->reason() );
-				self::assertFileDoesNotExist( $destination );
-			}
-
-			// Digest mismatch rolls back the newly created destination file cleanly.
-			try {
-				TemporaryArchive::copy_to( $source, $destination, strlen( $payload ), hash( 'sha256', 'wrong bytes' ) );
-				self::fail( 'Digest mismatch was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'digest_mismatch', $e->reason() );
-				self::assertFileDoesNotExist( $destination );
-			}
-
-			// Empty source fails as archive_empty.
-			$empty = self::allocate();
-			try {
-				TemporaryArchive::copy_to( $empty, $destination, 1, $digest );
-				self::fail( 'Empty source was accepted.' );
-			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'archive_empty', $e->reason() );
+				$cases = array(
+					'existing destination'   => array( $source, $existing, strlen( $payload ), $digest, null, null, 'copy_failed' ),
+					'symlink destination'    => array( $source, $dst_link, strlen( $payload ), $digest, null, null, 'copy_failed' ),
+					'broken symlink dest'    => array( $source, $broken_link, strlen( $payload ), $digest, null, null, 'copy_failed' ),
+					'symlink source'         => array( $src_link, $destination, strlen( $payload ), $digest, null, null, 'read_failed' ),
+					'drifted source stat'    => array( $source, $destination, strlen( $payload ), $digest, null, $drifted_stat, 'archive_identity_changed' ),
+					'oversized source'       => array( $source, $destination, 5, $digest, 5, null, 'archive_size_exceeded' ),
+					'mismatched source size' => array( $source, $destination, 5, $digest, 50, null, 'archive_size_mismatch' ),
+					'digest mismatch'        => array( $source, $destination, strlen( $payload ), hash( 'sha256', 'wrong bytes' ), null, null, 'digest_mismatch' ),
+					'empty source'           => array( $empty, $destination, 1, $digest, null, null, 'archive_empty' ),
+				);
+				foreach ( $cases as $label => [ $src, $dst, $bytes, $sha, $limit, $src_stat, $reason ] ) {
+					try {
+						TemporaryArchive::copy_to( $src, $dst, $bytes, $sha, $limit, $src_stat );
+						self::fail( 'Expected failure for: ' . $label );
+					} catch ( TemporaryArchiveException $e ) {
+						self::assertSame( $reason, $e->reason(), $label );
+					}
+				}
+				self::assertStringEqualsFile( $existing, 'keep me' );
+				self::assertTrue( is_link( $dst_link ) );
+				self::assertTrue( is_link( $broken_link ) );
+				self::assertFileDoesNotExist( $source . '-dangling-target' );
 				self::assertFileDoesNotExist( $destination );
 			} finally {
 				self::remove( $empty );
@@ -763,9 +710,14 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $same_len_stat, hash( 'sha256', 'rewritten-longer' ) ) );
 				self::assertStringEqualsFile( $in_place, 'REWRITTEN-LONGER' );
 
-				// Read-only (0400) owned file has write permission restored and is unlinked cleanly.
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set read-only mode to verify delete_owned chmod restoration.
+				// Read-only (0400) mode change alters full 9-field snapshot even on the same inode/size;
+				// delete_owned() without a digest must reject the stale snapshot, then remove once refreshed.
+				$before_chmod_stat = RegularFileStat::read( $in_place );
+				self::assertIsArray( $before_chmod_stat );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set read-only mode to verify 9-field snapshot rejection and delete_owned cleanup.
 				chmod( $in_place, 0400 );
+				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $before_chmod_stat ) );
+				self::assertFileExists( $in_place );
 				$ro_stat = RegularFileStat::read( $in_place );
 				self::assertIsArray( $ro_stat );
 				self::assertTrue( TemporaryArchive::delete_owned( $in_place, $ro_stat, hash( 'sha256', 'REWRITTEN-LONGER' ) ) );
@@ -891,7 +843,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::remove( $zero_partial );
 			}
 
-			// Zero-inode same-size replacement right after close must fail closed and not return verified success.
+			// Zero-inode same-size replacement right after close must fail closed and preserve the tampered/foreign file.
 			$zero_post_close = $source . '-zero-post-close.zip';
 			try {
 				$tampered                    = str_repeat( 'Z', strlen( $payload ) );
@@ -906,7 +858,9 @@ final class TemporaryArchiveTest extends TestCase {
 					TemporaryArchive::copy_to( $source, $zero_post_close, strlen( $payload ), $digest );
 					self::fail( 'Zero-inode post-close replacement was accepted.' );
 				} catch ( TemporaryArchiveException $e ) {
-					self::assertSame( 'digest_mismatch', $e->reason() );
+					self::assertContains( $e->reason(), array( 'digest_mismatch', 'archive_identity_changed' ) );
+					self::assertFileExists( $zero_post_close );
+					self::assertStringEqualsFile( $zero_post_close, $tampered );
 				}
 			} finally {
 				self::$after_fclose_callback = null;
@@ -987,6 +941,7 @@ final class TemporaryArchiveTest extends TestCase {
 			// 1. Destination appearing between lstat() and fopen('x+b') must fail closed without overwriting.
 			self::$before_open_callback = static function ( string $path ) use ( $target ): void {
 				if ( $path === $target ) {
+					self::$before_open_callback = null;
 					self::write( $target, 'raced-existing' );
 				}
 			};
@@ -1014,6 +969,29 @@ final class TemporaryArchiveTest extends TestCase {
 			} catch ( TemporaryArchiveException $e ) {
 				self::assertSame( 'archive_size_mismatch', $e->reason() );
 				self::assertFileDoesNotExist( $target );
+			} finally {
+				self::$stream_copy_override = null;
+				self::remove( $target );
+			}
+
+			// 2b. Short write with foreign inode swap on real inode leaves foreign file untouched during rollback.
+			self::$stream_copy_override = static function ( $from, $to ) use ( $target ): int {
+				unset( $from );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write partial bytes to owned handle before foreign inode replacement.
+				fwrite( $to, 'AB' );
+				$foreign = $target . '.swap';
+				self::write( $foreign, 'FOREIGN_REAL_INODE' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace destination path with a distinct inode.
+				rename( $foreign, $target );
+				return 2;
+			};
+			try {
+				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
+				self::fail( 'Short copy with foreign real-inode swap was accepted.' );
+			} catch ( TemporaryArchiveException $e ) {
+				self::assertSame( 'archive_size_mismatch', $e->reason() );
+				self::assertFileExists( $target );
+				self::assertStringEqualsFile( $target, 'FOREIGN_REAL_INODE' );
 			} finally {
 				self::$stream_copy_override = null;
 				self::remove( $target );
@@ -1064,7 +1042,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::remove( $target );
 			}
 
-			// 6. Same-size in-place rewrite after close fails closed as digest_mismatch.
+			// 6. Same-size in-place rewrite after close fails closed as digest_mismatch (or archive_identity_changed if crossing a second boundary).
 			$tampered                    = str_repeat( 'X', strlen( $payload ) );
 			$rewrote                     = false;
 			self::$after_fclose_callback = static function () use ( $target, $tampered, &$rewrote ): void {
@@ -1077,7 +1055,7 @@ final class TemporaryArchiveTest extends TestCase {
 				TemporaryArchive::copy_to( $source, $target, strlen( $payload ), $digest );
 				self::fail( 'Post-close in-place rewrite was accepted.' );
 			} catch ( TemporaryArchiveException $e ) {
-				self::assertSame( 'digest_mismatch', $e->reason() );
+				self::assertContains( $e->reason(), array( 'digest_mismatch', 'archive_identity_changed' ) );
 			} finally {
 				self::$after_fclose_callback = null;
 				self::remove( $target );

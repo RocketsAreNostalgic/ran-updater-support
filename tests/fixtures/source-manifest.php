@@ -57,8 +57,8 @@ return array(
 			'bytes'  => 878,
 		),
 		'TemporaryArchive.php'               => array(
-			'sha256' => 'c13be08cbdb6673b348528b4d7ef7ed269507386943948f04d266db5a0a216e6',
-			'bytes'  => 23410,
+			'sha256' => '64139f986cfc3749665a5eddb8f38c5bbf1442d9869d71fb6ca5ec948511ae74',
+			'bytes'  => 21873,
 		),
 		'TemporaryArchiveException.php'      => array(
 			'sha256' => 'bd6376d65b9f91121542a0411ba193cafaa2537472aa2ae14a4775be077967b5',

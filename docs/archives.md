@@ -6,7 +6,7 @@
 
 This page is for developers validating ZIP archives before extraction or managing temporary archive files during a synchronous operation. It explains how to use `ArchiveSafety`, `ZipArchiveInspector`, and `TemporaryArchive`, what each policy rejects, and what every reason code means.
 
-`ArchiveSafety` evaluates entry metadata that you supply without requiring `ext-zip` or touching the filesystem. `ZipArchiveInspector` builds on `ArchiveSafety` to open local ZIP files with `ZipArchive::CHECKCONS | ZipArchive::RDONLY`, scan the full inventory before decompressing any entry, and stream entries by exact index with bounded reads and CRC-32 checks. `TemporaryArchive` manages a single temporary local file from allocation through verification and cleanup.
+`ArchiveSafety` evaluates entry metadata that you supply without requiring `ext-zip` or touching the filesystem. `ZipArchiveInspector` builds on `ArchiveSafety` to open local ZIP files with `ZipArchive::CHECKCONS | ZipArchive::RDONLY`, scan the full inventory before decompressing any entry, and stream entries by exact index with bounded reads and CRC-32 checks. `TemporaryArchive` manages temporary local archive files: scoping one allocated temporary file to a synchronous operation, copying a verified archive exclusively to a new local path, and removing an owned temporary file only while its snapshot still matches.
 
 ## How do I check a ZIP archive?
 
@@ -325,7 +325,7 @@ TemporaryArchive::with_archive(
 
 ### Copying and removing verified temporary archives
 
-`TemporaryArchive::copy_to()` transfers an already-verified local archive exclusively (`x+b`, best-effort `0600`) to a new local path without buffering it in memory, verifies the finalized post-close file snapshot and SHA-256 digest on disk, and removes only the file it created if verification fails:
+`TemporaryArchive::copy_to()` copies an already-verified local archive exclusively (`x+b`, best-effort `0600`) to a new local path without buffering it in memory, verifies the finalized post-close file snapshot and SHA-256 digest on disk, and makes a best-effort attempt to remove only the file it created if verification fails (if rollback removal fails, the original exception is still thrown and the created copy may remain on disk). The `$source` file is left in place, and nothing automatically cleans up the returned copy, so the caller is responsible for removing both files.
 
 ```php
 $dest_stat = TemporaryArchive::copy_to(
@@ -333,17 +333,17 @@ $dest_stat = TemporaryArchive::copy_to(
 	destination: $new_destination_path,
 	expected_bytes: $expected_size,
 	expected_sha256: $expected_sha256,
-	maximum_artifact_bytes: $limit,
+	maximum_artifact_bytes: $limit,     // optional; defaults to $expected_bytes
 	expected_source_stat: $source_stat, // optional RegularFileStat::read() snapshot
 );
 ```
 
-- Rejects empty paths, NUL bytes, stream wrappers (`scheme://`, `data:`), invalid bounds, and non-hex digests with `InvalidArgumentException`.
-- Rejects existing files or symlinks at `$destination` (`copy_failed`), source or post-close destination drift (`archive_identity_changed`), size violations (`archive_empty`, `archive_size_exceeded`, `archive_size_mismatch`), and digest mismatch (`digest_mismatch`).
+- Rejects empty paths, NUL bytes, stream wrappers (`scheme://`, `data:`), invalid bounds, and anything other than 64 lowercase hex characters for `$expected_sha256` (uppercase hex is refused) with `InvalidArgumentException`. `$maximum_artifact_bytes` defaults to `$expected_bytes` when omitted or `null`.
+- Rejects missing, symlinked, non-regular, or unreadable `$source` files (`read_failed`), existing files or symlinks at `$destination` (`copy_failed`), source or post-close destination drift (`archive_identity_changed` — with a real inode, `$expected_source_stat` checks `dev`, `ino`, and `size`, so a same-size in-place edit of the source fails as `digest_mismatch` instead), size violations (`archive_empty`, `archive_size_exceeded`, `archive_size_mismatch`), and digest mismatch (`digest_mismatch`).
 - Returns the verified post-close `RegularFileStat` array for `$destination`.
 - Like `with_archive()`, callers must target a host-controlled destination directory; PHP has no descriptor-bound `fchmod`/`unlinkat` syscalls, so pathname checks cannot defeat a concurrent writer with write access to the same directory.
 
-`TemporaryArchive::delete_owned( string $path, array $expected, ?string $expected_sha256 = null ): bool` unlinks a local file only while it still matches the caller's full `RegularFileStat` snapshot (and `$expected_sha256` whenever supplied). On zero-inode filesystems (`ino === 0`), non-empty files require a non-null `$expected_sha256` and return `false` if omitted. It never throws on filesystem errors, returns `true` when the path is positively absent, and leaves replaced, mutated, symlinked, or foreign files untouched (`false`).
+`TemporaryArchive::delete_owned( string $path, array $expected, ?string $expected_sha256 = null ): bool` unlinks a local file only while it still matches all nine fields of the caller's `RegularFileStat` snapshot (and `$expected_sha256` whenever supplied). On zero-inode filesystems (`ino === 0`), non-empty files require a non-null `$expected_sha256` and return `false` if omitted. Because all nine snapshot fields (including `mode` and `ctime`) are compared, renaming or changing permissions on the file after capturing `$expected` causes `delete_owned()` to return `false`; take a fresh snapshot after either operation. It throws `InvalidArgumentException` if `$expected_sha256` is supplied and is not exactly 64 lowercase hex characters, never throws on filesystem errors, returns `true` only when the file was removed or positively confirmed already absent, and returns `false` for everything else (including replaced, mutated, symlinked, or foreign entries, a failed `unlink()`, a non-local path, or absence that could not be confirmed). Callers must operate in a host-controlled directory because PHP lacks `unlinkat()`.
 
 ### TemporaryArchiveException
 
@@ -354,11 +354,11 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 | Reason (`TemporaryArchiveException::REASONS`) | Fixed message | When it is thrown |
 | --- | --- | --- |
 | `allocation_failed` | `A fresh temporary archive file could not be allocated.` | `$allocate()` returned `false`, a non-regular or missing path, an unresolvable path, or a non-empty file. |
-| `archive_identity_changed` | `The temporary archive changed or became unavailable.` | `(dev, ino)`, `fstat()` metadata, or post-hash stat no longer matches the allocated or written file. |
-| `archive_empty` | `The acquired archive file is empty.` | Written file size is `0`. |
-| `archive_size_exceeded` | `The acquired archive exceeds the maximum size.` | Written file size exceeds `$maximum_artifact_bytes`. |
-| `archive_size_mismatch` | `The acquired archive size does not match the expected size.` | Written file size does not equal `$expected_bytes`. |
-| `read_failed` | `The temporary archive could not be read.` | Opening, `fstat()`, or streaming the expected byte count failed. |
+| `archive_identity_changed` | `The temporary archive changed or became unavailable.` | `(dev, ino)`, `fstat()` metadata, source snapshot, or post-close/post-hash stat no longer matches the allocated, source, or written file. |
+| `archive_empty` | `The acquired archive file is empty.` | Acquired or source archive file size is `0`. |
+| `archive_size_exceeded` | `The acquired archive exceeds the maximum size.` | Acquired, source, or copied archive size exceeds `$maximum_artifact_bytes`. |
+| `archive_size_mismatch` | `The acquired archive size does not match the expected size.` | Acquired, source, or copied archive size does not equal `$expected_bytes`. |
+| `read_failed` | `The temporary archive could not be read.` | The source or acquired archive is missing, symlinked, or non-regular, or opening, `fstat()`, or streaming the expected byte count failed. |
 | `copy_failed` | `The temporary archive could not be copied to the destination.` | Exclusive creation, destination handle verification, streaming copy, flush, closing, or post-close reading of the copy failed (including when the destination already exists or is a symlink). |
 | `digest_mismatch` | `The acquired archive digest does not match the expected digest.` | Computed SHA-256 does not match `$expected_sha256`. |
 | `cleanup_failed` | `The temporary archive could not be removed.` | After a successful operation, the path still exists or could not be verified as owned and unlinked. |

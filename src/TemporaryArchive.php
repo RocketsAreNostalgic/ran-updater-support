@@ -47,7 +47,7 @@ final class TemporaryArchive {
 		if (
 			$maximum_artifact_bytes < 1
 			|| ( null !== $expected_bytes && ( $expected_bytes < 1 || $expected_bytes > $maximum_artifact_bytes ) )
-			|| ( null !== $expected_sha256 && 1 !== preg_match( '/\A[0-9a-f]{64}\z/', $expected_sha256 ) )
+			|| ( null !== $expected_sha256 && ! self::is_sha256( $expected_sha256 ) )
 		) {
 			throw new InvalidArgumentException( 'The temporary archive bounds or digest are invalid.' );
 		}
@@ -68,15 +68,7 @@ final class TemporaryArchive {
 			if ( null === $written || $written['dev'] !== $allocated['dev'] || $written['ino'] !== $allocated['ino'] ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
-			if ( $written['size'] < 1 ) {
-				throw new TemporaryArchiveException( 'archive_empty' );
-			}
-			if ( $written['size'] > $maximum_artifact_bytes ) {
-				throw new TemporaryArchiveException( 'archive_size_exceeded' );
-			}
-			if ( null !== $expected_bytes && $written['size'] !== $expected_bytes ) {
-				throw new TemporaryArchiveException( 'archive_size_mismatch' );
-			}
+			self::assert_size_bounds( $written['size'], $maximum_artifact_bytes, $expected_bytes );
 
 			$digest   = self::digest( $path, $written );
 			$verified = RegularFileStat::read( $path );
@@ -109,108 +101,14 @@ final class TemporaryArchive {
 	}
 
 	/**
-	 * Hash a verified local regular file through a non-blocking handle checked with fstat().
-	 *
-	 * @param string                                                                                 $path     Resolved local path.
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $expected Expected regular-file snapshot.
-	 * @throws TemporaryArchiveException When the handle cannot be opened, changes identity or cannot be read in full.
-	 */
-	private static function digest( string $path, array $expected ): string {
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the admitted local file non-blocking for a bounded hash pass.
-		$input = @fopen( $path, 'rbn' );
-		if ( false === $input ) {
-			throw new TemporaryArchiveException( 'read_failed' );
-		}
-		try {
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify the opened descriptor identity and regular-file mode before streaming.
-			$handle_stat = @fstat( $input );
-			if ( false === $handle_stat ) {
-				throw new TemporaryArchiveException( 'read_failed' );
-			}
-			if (
-				0100000 !== ( $handle_stat['mode'] & 0170000 )
-				|| $handle_stat['dev'] !== $expected['dev']
-				|| $handle_stat['ino'] !== $expected['ino']
-				|| $handle_stat['size'] !== $expected['size']
-			) {
-				throw new TemporaryArchiveException( 'archive_identity_changed' );
-			}
-
-			$hash = hash_init( 'sha256' );
-			$read = hash_update_stream( $hash, $input, $expected['size'] );
-			if ( $read !== $expected['size'] ) {
-				throw new TemporaryArchiveException( 'read_failed' );
-			}
-			return hash_final( $hash );
-		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the native read handle before handoff or cleanup.
-			fclose( $input );
-		}
-	}
-
-	/**
-	 * Remove the path only while it still holds the owned file.
-	 *
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $owned  Last verified snapshot.
-	 * @param string|null                                                                            $sha256 Verified digest, or null for the empty allocation.
-	 */
-	private static function remove( string $path, array $owned, ?string $sha256, ?Throwable $cause ): void {
-		$current         = RegularFileStat::read( $path );
-		$cleanup_problem = null;
-		if ( null !== $current ) {
-			try {
-				if ( self::owns( $path, $current, $owned, $sha256 ) ) {
-					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the allocated entry. The consumer may already have consumed it.
-					if ( @unlink( $path ) ) {
-						return;
-					}
-				}
-			} catch ( TemporaryArchiveException $failure ) {
-				$cleanup_problem = $failure;
-			}
-		}
-
-		clearstatcache( true, $path );
-		if ( null === $cause && ( file_exists( $path ) || is_link( $path ) ) ) {
-			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed message per closed reason; previous preserves any digest or identity error from ownership verification.
-			throw new TemporaryArchiveException( 'cleanup_failed', $cleanup_problem );
-		}
-	}
-
-	/**
-	 * Without an inode number, a matching device does not identify the file.
-	 * Require the last verified metadata and content instead.
-	 *
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $current Current snapshot.
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $owned   Last verified snapshot.
-	 * @throws TemporaryArchiveException When re-hashing the candidate file fails or detects an identity change.
-	 */
-	private static function owns( string $path, array $current, array $owned, ?string $sha256 ): bool {
-		if ( $current['dev'] !== $owned['dev'] || $current['ino'] !== $owned['ino'] ) {
-			return false;
-		}
-		if ( 0 !== $owned['ino'] ) {
-			return true;
-		}
-		if ( $current !== $owned ) {
-			return false;
-		}
-		if ( null === $sha256 ) {
-			// The untouched allocation is empty, so its metadata describes all of it.
-			return true;
-		}
-
-		return hash_equals( $sha256, self::digest( $path, $current ) ) && RegularFileStat::read( $path ) === $current;
-	}
-
-	/**
 	 * Copy a verified local regular archive exclusively (`0600`) to a new local path and re-verify SHA-256.
 	 *
 	 * Performs bounded streaming without buffering the archive in memory, verifies the opened source
 	 * descriptor and destination handle with `fstat()`, verifies the finalized post-close file snapshot
-	 * and SHA-256 digest on disk, and removes only the file created by this call if verification or
-	 * finalization fails. Callers must place `$destination` in a host-controlled directory because PHP
-	 * has no `fchmod()` or `unlinkat()` path-race prevention against hostile local sibling writers.
+	 * and SHA-256 digest on disk, and makes a best-effort attempt to remove only the file created by
+	 * this call if verification or finalization fails. Callers must place `$destination` in a
+	 * host-controlled directory because PHP has no `fchmod()` or `unlinkat()` path-race prevention
+	 * against hostile local sibling writers.
 	 *
 	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $expected_source_stat Optional verified source stat snapshot to enforce on the opened descriptor.
 	 * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} Verified regular-file stat snapshot of the created destination copy.
@@ -232,7 +130,7 @@ final class TemporaryArchive {
 			|| $limit < 1
 			|| $expected_bytes < 1
 			|| $expected_bytes > $limit
-			|| 1 !== preg_match( '/\A[0-9a-f]{64}\z/D', $expected_sha256 )
+			|| ! self::is_sha256( $expected_sha256 )
 		) {
 			throw new InvalidArgumentException( 'The temporary archive copy arguments are invalid.' );
 		}
@@ -242,30 +140,20 @@ final class TemporaryArchive {
 			throw new TemporaryArchiveException( 'copy_failed' );
 		}
 
-		$source_stat = self::run_silently( static fn (): ?array => RegularFileStat::read( $source ) );
-		if ( ! is_array( $source_stat ) ) {
+		$source_stat = self::read_stat( $source );
+		if ( null === $source_stat ) {
 			throw new TemporaryArchiveException( 'read_failed' );
 		}
 		if (
 			null !== $expected_source_stat
 			&& (
-				$source_stat['dev'] !== $expected_source_stat['dev']
-				|| $source_stat['ino'] !== $expected_source_stat['ino']
-				|| $source_stat['size'] !== $expected_source_stat['size']
+				! self::matches_handle( $source_stat, $expected_source_stat )
 				|| ( 0 === $expected_source_stat['ino'] && $source_stat !== $expected_source_stat )
 			)
 		) {
 			throw new TemporaryArchiveException( 'archive_identity_changed' );
 		}
-		if ( $source_stat['size'] < 1 ) {
-			throw new TemporaryArchiveException( 'archive_empty' );
-		}
-		if ( $source_stat['size'] > $limit ) {
-			throw new TemporaryArchiveException( 'archive_size_exceeded' );
-		}
-		if ( $source_stat['size'] !== $expected_bytes ) {
-			throw new TemporaryArchiveException( 'archive_size_mismatch' );
-		}
+		self::assert_size_bounds( $source_stat['size'], $limit, $expected_bytes );
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open verified local regular file non-blocking for bounded copy.
 		$input = self::run_silently( static fn () => fopen( $source, 'rbn' ) );
@@ -281,12 +169,7 @@ final class TemporaryArchive {
 			if ( null === $input_stat ) {
 				throw new TemporaryArchiveException( 'read_failed' );
 			}
-			if (
-				0100000 !== ( $input_stat['mode'] & 0170000 )
-				|| $input_stat['dev'] !== $source_stat['dev']
-				|| $input_stat['ino'] !== $source_stat['ino']
-				|| $input_stat['size'] !== $source_stat['size']
-			) {
+			if ( ! self::matches_handle( $input_stat, $source_stat ) ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
 
@@ -300,35 +183,23 @@ final class TemporaryArchive {
 			if ( null === $handle_stat || 0100000 !== ( $handle_stat['mode'] & 0170000 ) ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
-			$created   = $handle_stat;
-			$path_stat = self::run_silently( static fn (): ?array => RegularFileStat::read( $destination ) );
-			if ( $handle_stat !== $path_stat ) {
+			$created = $handle_stat;
+			if ( self::read_stat( $destination ) !== $handle_stat ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
 
-			if ( 0 !== ( $created['mode'] & 0077 ) && self::run_silently( static fn (): ?array => RegularFileStat::read( $destination ) ) === $created ) {
+			if ( 0 !== ( $created['mode'] & 0077 ) && self::read_stat( $destination ) === $created ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions on the verified destination copy.
 				self::run_silently( static fn (): bool => chmod( $destination, 0600 ) );
-				$after_chmod = self::snapshot_from_handle( $output );
-				if ( null !== $after_chmod ) {
-					$created = $after_chmod;
-				}
+				$created = self::snapshot_from_handle( $output ) ?? $created;
 			}
 
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_stream_copy_to_stream -- Bounded copy without loading the archive into memory.
 			$copied = self::run_silently( static fn (): int|false => stream_copy_to_stream( $input, $output, $expected_bytes + 1 ) );
-			if ( ! is_int( $copied ) ) {
+			if ( ! is_int( $copied ) || true !== self::run_silently( static fn (): bool => fflush( $output ) ) ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
-			if ( true !== self::run_silently( static fn (): bool => fflush( $output ) ) ) {
-				throw new TemporaryArchiveException( 'copy_failed' );
-			}
-			if ( $copied > $limit ) {
-				throw new TemporaryArchiveException( 'archive_size_exceeded' );
-			}
-			if ( $copied !== $expected_bytes ) {
-				throw new TemporaryArchiveException( 'archive_size_mismatch' );
-			}
+			self::assert_size_bounds( $copied, $limit, $expected_bytes );
 
 			$pre_close = self::snapshot_from_handle( $output );
 			if ( null === $pre_close || $pre_close['size'] !== $expected_bytes ) {
@@ -338,33 +209,22 @@ final class TemporaryArchive {
 			if ( 0 === $created['ino'] ) {
 				$written_sha256 = self::hash_open_handle( $output, $expected_bytes );
 			}
-
-			$closed = self::run_silently(
-				static function () use ( &$output ): bool {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Explicitly finalize and check destination close status.
-					$ok     = is_resource( $output ) ? fclose( $output ) : false;
-					$output = false;
-					return $ok;
-				}
-			);
-			if ( true !== $closed ) {
+			if ( ! self::close_handle( $output ) ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
 
-			$final_stat = self::run_silently( static fn (): ?array => RegularFileStat::read( $destination ) );
+			$final_stat = self::read_stat( $destination );
 			if ( $final_stat !== $pre_close ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
-
 			$digest = self::run_silently( static fn (): string => self::digest( $destination, $final_stat ) );
 			if ( ! is_string( $digest ) ) {
 				throw new TemporaryArchiveException( 'copy_failed' );
 			}
-			$verified = self::run_silently( static fn (): ?array => RegularFileStat::read( $destination ) );
-			if ( $verified !== $final_stat ) {
+			if ( self::read_stat( $destination ) !== $final_stat ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
-			$written_sha256 = $digest;
+			$written_sha256 ??= $digest;
 			if ( ! hash_equals( $expected_sha256, $digest ) ) {
 				throw new TemporaryArchiveException( 'digest_mismatch' );
 			}
@@ -374,29 +234,20 @@ final class TemporaryArchive {
 			if ( is_resource( $output ) ) {
 				if ( null !== $created ) {
 					self::run_silently( static fn (): bool => fflush( $output ) );
-					$handle_snapshot = self::snapshot_from_handle( $output );
-					if ( null !== $handle_snapshot ) {
-						$created = $handle_snapshot;
-					}
+					$created = self::snapshot_from_handle( $output ) ?? $created;
 					if ( 0 === $created['ino'] && $created['size'] > 0 && null === $written_sha256 ) {
 						$written_sha256 = self::hash_open_handle( $output, $created['size'] );
 					}
 				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close destination handle before rollback removal.
-				self::run_silently( static fn (): bool => fclose( $output ) );
-				$output = false;
+				self::close_handle( $output );
 			}
 			if ( null !== $created ) {
 				self::delete_owned( $destination, $created, $written_sha256 );
 			}
 			throw $failure;
 		} finally {
-			if ( is_resource( $output ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Ensure destination handle is always closed.
-				self::run_silently( static fn (): bool => fclose( $output ) );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release native source handle.
-			self::run_silently( static fn (): bool => fclose( $input ) );
+			self::close_handle( $output );
+			self::close_handle( $input );
 		}
 	}
 
@@ -414,46 +265,149 @@ final class TemporaryArchive {
 	 * @throws InvalidArgumentException When $expected_sha256 is supplied in an invalid format.
 	 */
 	public static function delete_owned( string $path, array $expected, ?string $expected_sha256 = null ): bool {
-		if ( null !== $expected_sha256 && 1 !== preg_match( '/\A[0-9a-f]{64}\z/D', $expected_sha256 ) ) {
+		if ( null !== $expected_sha256 && ! self::is_sha256( $expected_sha256 ) ) {
 			throw new InvalidArgumentException( 'The expected archive digest is invalid.' );
 		}
 		if ( ! self::is_local_path( $path ) ) {
 			return false;
 		}
-		$current = self::run_silently( static fn (): ?array => RegularFileStat::read( $path ) );
-		if ( ! is_array( $current ) ) {
-			return self::is_absent( $path );
-		}
-		if ( $current !== $expected ) {
-			return false;
-		}
-		if ( 0 === $expected['ino'] && $expected['size'] > 0 && null === $expected_sha256 ) {
-			return false;
-		}
-		if ( null !== $expected_sha256 ) {
-			$actual = self::run_silently( static fn (): string => self::digest( $path, $current ) );
-			if ( ! is_string( $actual ) || ! hash_equals( $expected_sha256, $actual ) ) {
-				return false;
+
+		return true === self::run_silently(
+			static function () use ( $path, $expected, $expected_sha256 ): bool {
+				$current = RegularFileStat::read( $path );
+				if ( null === $current ) {
+					return self::is_absent( $path );
+				}
+				if ( ! self::verify_owned( $path, $current, $expected, $expected_sha256, true ) ) {
+					return false;
+				}
+				if ( 'Windows' === PHP_OS_FAMILY && 0 === ( $current['mode'] & 0200 ) ) {
+					if ( RegularFileStat::read( $path ) !== $current ) {
+						return false;
+					}
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before unlinking read-only copies on Windows.
+					chmod( $path, 0600 );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the verified owned temporary archive.
+				return unlink( $path ) || self::is_absent( $path );
 			}
-			if ( self::run_silently( static fn (): ?array => RegularFileStat::read( $path ) ) !== $current ) {
-				return false;
-			}
-		}
-		if ( 'Windows' === PHP_OS_FAMILY && 0 === ( $current['mode'] & 0200 ) ) {
-			if ( self::run_silently( static fn (): ?array => RegularFileStat::read( $path ) ) !== $current ) {
-				return false;
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore writable mode before unlinking read-only copies on Windows.
-			self::run_silently( static fn (): bool => chmod( $path, 0600 ) );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the verified owned temporary archive.
-		$unlinked = self::run_silently( static fn (): bool => unlink( $path ) );
-		return true === $unlinked || self::is_absent( $path );
+		);
 	}
 
 	/**
-	 * Build a RegularFileStat-shaped snapshot directly from an opened regular-file handle.
+	 * Hash a verified local regular file through a non-blocking handle checked with fstat().
 	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $expected Expected regular-file snapshot.
+	 * @throws TemporaryArchiveException When the handle cannot be opened, changes identity or cannot be read in full.
+	 */
+	private static function digest( string $path, array $expected ): string {
+		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Open the admitted local file non-blocking for a bounded hash pass.
+		$input = @fopen( $path, 'rbn' );
+		if ( false === $input ) {
+			throw new TemporaryArchiveException( 'read_failed' );
+		}
+		try {
+			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Verify the opened descriptor identity and regular-file mode before streaming.
+			$handle_stat = @fstat( $input );
+			if ( false === $handle_stat ) {
+				throw new TemporaryArchiveException( 'read_failed' );
+			}
+			if ( ! self::matches_handle( $handle_stat, $expected ) ) {
+				throw new TemporaryArchiveException( 'archive_identity_changed' );
+			}
+
+			$hash = hash_init( 'sha256' );
+			$read = hash_update_stream( $hash, $input, $expected['size'] );
+			if ( $read !== $expected['size'] ) {
+				throw new TemporaryArchiveException( 'read_failed' );
+			}
+			return hash_final( $hash );
+		} finally {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the native read handle before handoff or cleanup.
+			fclose( $input );
+		}
+	}
+
+	/**
+	 * Remove an owned `with_archive()` file, throwing `cleanup_failed` only when no primary error occurred.
+	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $owned Last verified snapshot.
+	 */
+	private static function remove( string $path, array $owned, ?string $sha256, ?Throwable $cause ): void {
+		$current         = RegularFileStat::read( $path );
+		$cleanup_problem = null;
+		if ( null !== $current ) {
+			try {
+				if ( self::verify_owned( $path, $current, $owned, $sha256, false ) ) {
+					// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the allocated entry. The consumer may already have consumed it.
+					if ( @unlink( $path ) ) {
+						return;
+					}
+				}
+			} catch ( TemporaryArchiveException $failure ) {
+				$cleanup_problem = $failure;
+			}
+		}
+
+		clearstatcache( true, $path );
+		if ( null === $cause && ( file_exists( $path ) || is_link( $path ) ) ) {
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Fixed message per closed reason; previous preserves any digest or identity error from ownership verification.
+			throw new TemporaryArchiveException( 'cleanup_failed', $cleanup_problem );
+		}
+	}
+
+	/**
+	 * Single ownership verifier shared by `with_archive()` (`$strict = false`) and `delete_owned()` (`$strict = true`).
+	 *
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $current  Current snapshot on disk.
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $expected Expected caller snapshot.
+	 * @throws TemporaryArchiveException When re-hashing fails or detects an identity change.
+	 */
+	private static function verify_owned( string $path, array $current, array $expected, ?string $expected_sha256, bool $strict ): bool {
+		if ( $strict ) {
+			if ( $current !== $expected || ( 0 === $expected['ino'] && $expected['size'] > 0 && null === $expected_sha256 ) ) {
+				return false;
+			}
+		} elseif ( $current['dev'] !== $expected['dev'] || $current['ino'] !== $expected['ino'] || ( 0 === $expected['ino'] && $current !== $expected ) ) {
+			return false;
+		}
+		if ( null === $expected_sha256 || ( ! $strict && 0 !== $expected['ino'] ) ) {
+			return true;
+		}
+
+		return hash_equals( $expected_sha256, self::digest( $path, $current ) ) && RegularFileStat::read( $path ) === $current;
+	}
+
+	/**
+	 * @param array<int|string,int>                                                                  $handle   Stat array from `fstat()` or `RegularFileStat::read()`.
+	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int} $expected Expected regular-file snapshot.
+	 */
+	private static function matches_handle( array $handle, array $expected ): bool {
+		return 0100000 === ( $handle['mode'] & 0170000 )
+			&& $handle['dev'] === $expected['dev']
+			&& $handle['ino'] === $expected['ino']
+			&& $handle['size'] === $expected['size'];
+	}
+
+	private static function assert_size_bounds( int $size, int $maximum_artifact_bytes, ?int $expected_bytes ): void {
+		if ( $size < 1 ) {
+			throw new TemporaryArchiveException( 'archive_empty' );
+		}
+		if ( $size > $maximum_artifact_bytes ) {
+			throw new TemporaryArchiveException( 'archive_size_exceeded' );
+		}
+		if ( null !== $expected_bytes && $size !== $expected_bytes ) {
+			throw new TemporaryArchiveException( 'archive_size_mismatch' );
+		}
+	}
+
+	/** @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null */
+	private static function read_stat( string $path ): ?array {
+		$stat = self::run_silently( static fn (): ?array => RegularFileStat::read( $path ) );
+		return is_array( $stat ) ? $stat : null;
+	}
+
+	/**
 	 * @param resource $handle Open local file handle.
 	 * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null
 	 */
@@ -475,11 +429,18 @@ final class TemporaryArchive {
 		);
 	}
 
-	/**
-	 * Hash exact written bytes directly from an open destination handle for zero-inode rollback custody.
-	 *
-	 * @param resource $handle Open local destination handle.
-	 */
+	/** @param resource|false $handle */
+	private static function close_handle( &$handle ): bool {
+		if ( ! is_resource( $handle ) ) {
+			return false;
+		}
+		$resource = $handle;
+		$handle   = false;
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close local archive handle under scoped error handling.
+		return true === self::run_silently( static fn (): bool => fclose( $resource ) );
+	}
+
+	/** @param resource $handle Open local destination handle. */
 	private static function hash_open_handle( $handle, int $expected_size ): ?string {
 		if ( true !== self::run_silently( static fn (): bool => rewind( $handle ) ) ) {
 			return null;
@@ -490,36 +451,37 @@ final class TemporaryArchive {
 		return $expected_size === $hashed ? $digest : null;
 	}
 
+	private static function is_sha256( string $value ): bool {
+		return 1 === preg_match( '/\A[0-9a-f]{64}\z/D', $value );
+	}
+
 	private static function is_local_path( string $path ): bool {
 		return '' !== trim( $path )
 			&& ! str_contains( $path, "\0" )
 			&& 0 === preg_match( '/\A(?:[[:alnum:]+.-]{2,}:\/\/|data:)/i', $path );
 	}
 
+	/** Must be called inside `run_silently()`. */
 	private static function is_absent( string $path ): bool {
-		return true === self::run_silently(
-			static function () use ( $path ): bool {
-				clearstatcache( true, $path );
-				$parent = dirname( $path );
-				clearstatcache( true, $parent );
-				if ( false !== lstat( $path ) || file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
-					return false;
-				}
-				if ( 'Windows' !== PHP_OS_FAMILY ) {
-					return is_executable( $parent );
-				}
-				$entries = scandir( $parent );
-				if ( ! is_array( $entries ) ) {
-					return false;
-				}
-				foreach ( $entries as $entry ) {
-					if ( 0 === strcasecmp( $entry, basename( $path ) ) ) {
-						return false;
-					}
-				}
-				return true;
+		clearstatcache( true, $path );
+		$parent = dirname( $path );
+		clearstatcache( true, $parent );
+		if ( false !== lstat( $path ) || file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
+			return false;
+		}
+		if ( 'Windows' !== PHP_OS_FAMILY ) {
+			return is_executable( $parent );
+		}
+		$entries = scandir( $parent );
+		if ( ! is_array( $entries ) ) {
+			return false;
+		}
+		foreach ( $entries as $entry ) {
+			if ( 0 === strcasecmp( $entry, basename( $path ) ) ) {
+				return false;
 			}
-		);
+		}
+		return true;
 	}
 
 	/**
