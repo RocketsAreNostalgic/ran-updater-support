@@ -224,7 +224,6 @@ final class TemporaryArchive {
 			if ( self::read_stat( $destination ) !== $final_stat ) {
 				throw new TemporaryArchiveException( 'archive_identity_changed' );
 			}
-			$written_sha256 ??= $digest;
 			if ( ! hash_equals( $expected_sha256, $digest ) ) {
 				throw new TemporaryArchiveException( 'digest_mismatch' );
 			}

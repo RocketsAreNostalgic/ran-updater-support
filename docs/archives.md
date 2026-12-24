@@ -355,7 +355,7 @@ Each reason carries a fixed message that never includes paths, digests, or archi
 | --- | --- | --- |
 | `allocation_failed` | `A fresh temporary archive file could not be allocated.` | `$allocate()` returned `false`, a non-regular or missing path, an unresolvable path, or a non-empty file. |
 | `archive_identity_changed` | `The temporary archive changed or became unavailable.` | `(dev, ino)`, `fstat()` metadata, source snapshot, or post-close/post-hash stat no longer matches the allocated, source, or written file. |
-| `archive_empty` | `The acquired archive file is empty.` | Acquired or source archive file size is `0`. |
+| `archive_empty` | `The acquired archive file is empty.` | Acquired, source, or copied archive file size is `0`. |
 | `archive_size_exceeded` | `The acquired archive exceeds the maximum size.` | Acquired, source, or copied archive size exceeds `$maximum_artifact_bytes`. |
 | `archive_size_mismatch` | `The acquired archive size does not match the expected size.` | Acquired, source, or copied archive size does not equal `$expected_bytes`. |
 | `read_failed` | `The temporary archive could not be read.` | The source or acquired archive is missing, symlinked, or non-regular, or opening, `fstat()`, or streaming the expected byte count failed. |

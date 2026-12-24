@@ -843,28 +843,34 @@ final class TemporaryArchiveTest extends TestCase {
 				self::remove( $zero_partial );
 			}
 
-			// Zero-inode same-size replacement right after close must fail closed and preserve the tampered/foreign file.
-			$zero_post_close = $source . '-zero-post-close.zip';
-			try {
-				$tampered                    = str_repeat( 'Z', strlen( $payload ) );
-				$closed_once                 = false;
-				self::$after_fclose_callback = static function () use ( $zero_post_close, $tampered, &$closed_once ): void {
-					if ( ! $closed_once && is_file( $zero_post_close ) ) {
-						$closed_once = true;
-						self::write( $zero_post_close, $tampered );
-					}
-				};
+			// Zero-inode same-size replacement right after close must fail closed and preserve the tampered/foreign file,
+			// both when open-handle hashing succeeded and when open-handle hashing failed before close.
+			foreach ( array( null, 0 ) as $pre_close_short_read ) {
+				$zero_post_close = $source . '-zero-post-close-' . ( null === $pre_close_short_read ? 'ok' : 'fail' ) . '.zip';
 				try {
-					TemporaryArchive::copy_to( $source, $zero_post_close, strlen( $payload ), $digest );
-					self::fail( 'Zero-inode post-close replacement was accepted.' );
-				} catch ( TemporaryArchiveException $e ) {
-					self::assertContains( $e->reason(), array( 'digest_mismatch', 'archive_identity_changed' ) );
-					self::assertFileExists( $zero_post_close );
-					self::assertStringEqualsFile( $zero_post_close, $tampered );
+					$tampered                    = str_repeat( 'Z', strlen( $payload ) );
+					$closed_once                 = false;
+					self::$short_hash_read       = $pre_close_short_read;
+					self::$after_fclose_callback = static function () use ( $zero_post_close, $tampered, &$closed_once ): void {
+						if ( ! $closed_once && is_file( $zero_post_close ) ) {
+							$closed_once           = true;
+							self::$short_hash_read = null;
+							self::write( $zero_post_close, $tampered );
+						}
+					};
+					try {
+						TemporaryArchive::copy_to( $source, $zero_post_close, strlen( $payload ), $digest );
+						self::fail( 'Zero-inode post-close replacement was accepted.' );
+					} catch ( TemporaryArchiveException $e ) {
+						self::assertContains( $e->reason(), array( 'digest_mismatch', 'archive_identity_changed' ) );
+						self::assertFileExists( $zero_post_close );
+						self::assertStringEqualsFile( $zero_post_close, $tampered );
+					}
+				} finally {
+					self::$short_hash_read       = null;
+					self::$after_fclose_callback = null;
+					self::remove( $zero_post_close );
 				}
-			} finally {
-				self::$after_fclose_callback = null;
-				self::remove( $zero_post_close );
 			}
 
 			// Zero-inode digest mismatch rolls back the partial destination copy cleanly.
