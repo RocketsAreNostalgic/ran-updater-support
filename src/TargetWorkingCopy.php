@@ -77,6 +77,7 @@ final class TargetWorkingCopy {
 		if ( ! self::is_safe_local_path( $folder ) ) {
 			return false;
 		}
+		clearstatcache( true );
 		$trimmed     = self::trim_trailing_separators( $folder );
 		$real_target = self::resolve_realpath( $trimmed );
 		$queue       = array();
@@ -181,12 +182,7 @@ final class TargetWorkingCopy {
 	}
 
 	private static function resolve_realpath( string $path ): ?string {
-		$resolved = self::run_quietly(
-			static function () use ( $path ): string|false {
-				clearstatcache( true, $path );
-				return realpath( $path );
-			}
-		);
+		$resolved = self::run_quietly( static fn (): string|false => realpath( $path ) );
 		return is_string( $resolved ) && '' !== $resolved ? self::trim_trailing_separators( $resolved ) : null;
 	}
 

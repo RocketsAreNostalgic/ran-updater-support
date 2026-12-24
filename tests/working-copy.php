@@ -138,17 +138,55 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 				throw new RuntimeException( 'Parent VCS checkout was not allowed when allow_parent_vcs_checkout is true.' );
 			}
 
-			// 4b. Repointing a cached symlinked ancestor into a VCS checkout is detected without an external clearstatcache().
-			$ran_link_repoint = $ran_clean_root . '/repoint-parent';
-			symlink( $ran_clean_root . '/plugins', $ran_link_repoint );
-			if ( null !== TargetWorkingCopy::target_refusal( $ran_link_repoint . '/clean-plugin', false ) ) {
-				throw new RuntimeException( 'Clean repointable ancestor was unexpectedly refused.' );
-			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture repoints symlink in place.
-			unlink( $ran_link_repoint );
-			symlink( $ran_repo_root . '/packages', $ran_link_repoint );
-			if ( 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_link_repoint . '/sub-plugin', false ) ) {
-				throw new RuntimeException( 'Repointed symlinked ancestor was missed due to stale realpath cache.' );
+			// 4b. Out-of-process repointing of a cached symlinked ancestor (direct and chained L1 -> L2) is detected without an external clearstatcache().
+			$ran_repoint_link = static function ( string $target, string $link ): void {
+				$descriptors = array(
+					0 => array( 'pipe', 'r' ),
+					1 => array( 'pipe', 'w' ),
+					2 => array( 'pipe', 'w' ),
+				);
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Repoint symlink in a child process so PHP's in-process realpath cache is not flushed by unlink().
+				$process = proc_open( array( 'ln', '-sfn', $target, $link ), $descriptors, $pipes );
+				if ( ! is_resource( $process ) ) {
+					throw new RuntimeException( 'Failed to invoke ln -sfn for repoint fixture.' );
+				}
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
+				fclose( $pipes[0] );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
+				fclose( $pipes[1] );
+				$stderr = stream_get_contents( $pipes[2] );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
+				fclose( $pipes[2] );
+				if ( 0 !== proc_close( $process ) ) {
+					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Isolated CLI fixture failure only.
+					throw new RuntimeException( 'ln -sfn failed: ' . ( is_string( $stderr ) ? $stderr : '' ) );
+				}
+			};
+			if ( '/' === DIRECTORY_SEPARATOR ) {
+				$ran_link_repoint     = $ran_clean_root . '/repoint-parent';
+				$ran_link_chain_inner = $ran_clean_root . '/chain-inner';
+				$ran_link_chain_outer = $ran_clean_root . '/chain-outer';
+				symlink( $ran_clean_root . '/plugins', $ran_link_repoint );
+				symlink( $ran_clean_root . '/plugins', $ran_link_chain_inner );
+				symlink( $ran_link_chain_inner, $ran_link_chain_outer );
+
+				// Direct repointed symlinked ancestor (tested via has_ancestor_working_copy directly and target_refusal).
+				if ( TargetWorkingCopy::has_ancestor_working_copy( $ran_link_repoint . '/clean-plugin' ) ) {
+					throw new RuntimeException( 'Clean repointable ancestor was unexpectedly refused.' );
+				}
+				$ran_repoint_link( $ran_repo_root . '/packages', $ran_link_repoint );
+				if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_link_repoint . '/sub-plugin' ) || 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_link_repoint . '/sub-plugin', false ) ) {
+					throw new RuntimeException( 'Repointed symlinked ancestor was missed due to stale realpath cache.' );
+				}
+
+				// Chained indirect symlinked ancestor (chain-outer -> chain-inner, repointing only chain-inner out-of-process).
+				if ( TargetWorkingCopy::has_ancestor_working_copy( $ran_link_chain_outer . '/clean-plugin' ) ) {
+					throw new RuntimeException( 'Clean chained symlinked ancestor was unexpectedly refused.' );
+				}
+				$ran_repoint_link( $ran_repo_root . '/packages', $ran_link_chain_inner );
+				if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_link_chain_outer . '/sub-plugin' ) || 'parent_vcs_checkout' !== TargetWorkingCopy::target_refusal( $ran_link_chain_outer . '/sub-plugin', false ) ) {
+					throw new RuntimeException( 'Indirectly repointed chained symlinked ancestor was missed due to stale realpath cache.' );
+				}
 			}
 
 			// 5. Direct working copy is ALWAYS refused as target_working_copy even when allow_parent_vcs_checkout is true.
@@ -204,6 +242,8 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 					$ran_clean_root . '/plugins/link-dangling',
 					$ran_clean_root . '/linked-packages',
 					$ran_clean_root . '/repoint-parent',
+					$ran_clean_root . '/chain-outer',
+					$ran_clean_root . '/chain-inner',
 				) as $ran_link
 			) {
 				if ( is_link( $ran_link ) ) {

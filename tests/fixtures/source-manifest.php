@@ -53,8 +53,8 @@ return array(
 			'bytes'  => 2276,
 		),
 		'TargetWorkingCopy.php'              => array(
-			'sha256' => '1293f870d6910eaa44559ce0937f98f2bb5f80866ae3b981288ea1c43d24efe2',
-			'bytes'  => 6807,
+			'sha256' => '6a79589519310a730050615569a03aae4ab6a5c082c513d8c88de9472dc9837b',
+			'bytes'  => 6757,
 		),
 		'TemporaryArchive.php'               => array(
 			'sha256' => '0845ca9ad8671410e0f6faa93e1086e78504e52bec914863dd0607708172c13b',
