@@ -73,7 +73,7 @@ final class WordPressHeaders {
 			$values = $matches[1] ?? array();
 			if ( array() !== $values ) {
 				$headers[ $key ] = array_map(
-					static fn ( string $value ): string => trim( $value, " \t\v\f" ),
+					static fn ( string $value ): string => trim( $value, " \t\v" ),
 					$values
 				);
 			}

@@ -577,6 +577,113 @@ final class WordPressUpdaterLockTest extends TestCase {
 
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
+	public function test_multisite_multi_network_checks_secondary_network_locks_and_skips_on_single_network(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/wp-lock-multisite-stubs.php';
+
+		$now = 1_700_000_000;
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated WordPress object-cache global test double.
+		$GLOBALS['wp_object_cache'] = new stdClass();
+
+		// 1. Single-network multisite (current_network === main_network) does not query any secondary table.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'       => true,
+			'blog_id'         => 2,
+			'cache_blog_id'   => 2,
+			'main_network'    => 1,
+			'current_network' => 1,
+			'main_sites'      => array(
+				1 => 5,
+				2 => 7,
+			),
+			'deleted'         => array(),
+			'events'          => array(),
+		);
+		$single_net_db                                  = new FakeLockPrefixWpdb( 'wp_2_options', 'wp_' );
+		$single_net_db->rows['wp_7_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = (string) $now;
+		$single_net_lock = new WordPressUpdaterLock( $single_net_db, static fn (): int => $now );
+		$single_token    = $single_net_lock->acquire();
+		self::assertSame( array( 'wp_5_options' ), array_values( array_unique( $single_net_db->queried_tables ) ) );
+		self::assertTrue( $single_net_lock->release( $single_token ) );
+
+		// 2. Multi-network (current_network = 2, main_network = 1): active or malformed core_updater.lock / auto_updater.lock on Network 2 refuses acquisition.
+		$GLOBALS['ran_updater_support_test_lock_state']['current_network'] = 2;
+		foreach ( array(
+			'secondary core held'    => array( WordPressUpdaterLock::CORE_OPTION_NAME, (string) ( $now - 60 ), 'core_lock_held' ),
+			'secondary core invalid' => array( WordPressUpdaterLock::CORE_OPTION_NAME, 'not-a-timestamp', 'core_lock_invalid' ),
+			'secondary auto held'    => array( WordPressUpdaterLock::OPTION_NAME, (string) ( $now - 60 ), 'lock_held' ),
+			'secondary auto invalid' => array( WordPressUpdaterLock::OPTION_NAME, 'corrupt', 'lock_token_invalid' ),
+		) as $label => $case ) {
+			[ $option_name, $value, $expected ]           = $case;
+			$sec_db                                       = new FakeLockPrefixWpdb( 'wp_7_options', 'wp_' );
+			$sec_db->rows['wp_7_options'][ $option_name ] = $value;
+			$sec_lock                                     = new WordPressUpdaterLock( $sec_db, static fn (): int => $now );
+			self::assertSame( $expected, $this->capture_reason( static fn (): string => $sec_lock->acquire() ), $label );
+			self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $sec_db->rows['wp_5_options'] ?? array(), $label );
+			self::assertSame( $value, $sec_db->rows['wp_7_options'][ $option_name ], $label );
+		}
+
+		// 3. Expired core_updater.lock and expired auto_updater.lock on Network 2 are ignored without being deleted; our lock still writes to wp_5_options.
+		$expired_core = (string) ( $now - WordPressUpdaterLock::CORE_TIMEOUT );
+		$expired_auto = (string) ( $now - WordPressUpdaterLock::TIMEOUT );
+		$exp_db       = new FakeLockPrefixWpdb( 'wp_7_options', 'wp_' );
+		$exp_db->rows['wp_7_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] = $expired_core;
+		$exp_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ]      = $expired_auto;
+		$exp_lock  = new WordPressUpdaterLock( $exp_db, static fn (): int => $now );
+		$exp_token = $exp_lock->acquire();
+		self::assertSame( $exp_token, $exp_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] ?? null );
+		self::assertSame( $expired_core, $exp_db->rows['wp_7_options'][ WordPressUpdaterLock::CORE_OPTION_NAME ] );
+		self::assertSame( $expired_auto, $exp_db->rows['wp_7_options'][ WordPressUpdaterLock::OPTION_NAME ] );
+		self::assertTrue( $exp_lock->release( $exp_token ) );
+
+		// 4. Post-insert race: a Core upgrade or Core auto-update appearing on Network 2 right after canonical insert rolls back wp_5_options.
+		foreach ( array(
+			'post-insert secondary core' => array( WordPressUpdaterLock::CORE_OPTION_NAME, 'core_lock_held' ),
+			'post-insert secondary auto' => array( WordPressUpdaterLock::OPTION_NAME, 'lock_held' ),
+		) as $label => $case ) {
+			[ $option_name, $expected ] = $case;
+			$race_db                    = new FakeLockPrefixWpdb( 'wp_7_options', 'wp_' );
+			$race_db->on_insert_cb      = static function ( FakeLockWpdb $wpdb ) use ( $option_name, $now ): void {
+				$wpdb->rows['wp_7_options'][ $option_name ] = (string) $now;
+			};
+			$race_lock                  = new WordPressUpdaterLock( $race_db, static fn (): int => $now );
+			self::assertSame( $expected, $this->capture_reason( static fn (): string => $race_lock->acquire() ), $label );
+			self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $race_db->rows['wp_5_options'] ?? array(), $label );
+		}
+
+		// 5. Invalid current network ID (0), throwing get_current_network_id(), or unresolved secondary main site (0) fail closed as lock_storage.
+		$default_sites = array(
+			1 => 5,
+			2 => 7,
+		);
+		$missing_site  = array(
+			1 => 5,
+			2 => 0,
+		);
+		foreach ( array(
+			'current network 0'      => array( 0, $default_sites, null ),
+			'secondary main site 0'  => array( 2, $missing_site, null ),
+			'current network throws' => array( 2, $default_sites, new RuntimeException( 'Current network lookup failed.' ) ),
+		) as $label => $case ) {
+			[ $cur_net, $sites, $err ]                      = $case;
+			$GLOBALS['ran_updater_support_test_lock_state'] = array(
+				'multisite'               => true,
+				'blog_id'                 => 7,
+				'cache_blog_id'           => 7,
+				'main_network'            => 1,
+				'current_network'         => $cur_net,
+				'main_sites'              => $sites,
+				'current_network_failure' => $err,
+			);
+
+			$bad_db   = new FakeLockPrefixWpdb( 'wp_7_options', 'wp_' );
+			$bad_lock = new WordPressUpdaterLock( $bad_db, static fn (): int => $now );
+			self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $bad_lock->acquire(), true ), $label );
+			self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $bad_db->rows['wp_5_options'] ?? array(), $label );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
 	public function test_multisite_without_get_main_site_id_fails_closed(): void {
 		require_once dirname( __DIR__ ) . '/fixtures/wp-lock-multisite-only-stub.php';
 

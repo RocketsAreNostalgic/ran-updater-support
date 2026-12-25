@@ -33,6 +33,20 @@ if ( ! function_exists( 'get_main_network_id' ) ) {
 	}
 }
 
+if ( ! function_exists( 'get_current_network_id' ) ) {
+	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated WordPress multisite function test double.
+	function get_current_network_id(): int {
+		$state = is_array( $GLOBALS['ran_updater_support_test_lock_state'] ?? null ) ? $GLOBALS['ran_updater_support_test_lock_state'] : array();
+		if ( ( $state['current_network_failure'] ?? null ) instanceof Throwable ) {
+			throw $state['current_network_failure'];
+		}
+		if ( is_int( $state['current_network'] ?? null ) ) {
+			return $state['current_network'];
+		}
+		return is_int( $state['main_network'] ?? null ) ? $state['main_network'] : 1;
+	}
+}
+
 if ( ! function_exists( 'get_main_site_id' ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- Isolated WordPress multisite function test double.
 	function get_main_site_id( ?int $network_id = null ): int {

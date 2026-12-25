@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace RAN\UpdaterSupport\V1\Tests;
 
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\RuntimeVersion;
 
@@ -100,5 +102,60 @@ final class RuntimeVersionTest extends TestCase {
 		$runtime = RuntimeVersion::php( '8.5.0~alpha4-1' );
 		self::assertIsString( $runtime );
 		self::assertFalse( version_compare( $runtime, '8.5.0', '>=' ) );
+	}
+
+	public function test_raw_and_current_wordpress_read_global_when_wp_get_wp_version_is_absent(): void {
+		$had_global = array_key_exists( 'wp_version', $GLOBALS );
+		$previous   = $GLOBALS['wp_version'] ?? null;
+		try {
+			unset( $GLOBALS['wp_version'] );
+			self::assertSame( '', RuntimeVersion::raw_wordpress() );
+			self::assertNull( RuntimeVersion::current_wordpress() );
+
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated global version test fixture restored in finally.
+			$GLOBALS['wp_version'] = 6.8;
+			self::assertSame( '', RuntimeVersion::raw_wordpress() );
+			self::assertNull( RuntimeVersion::current_wordpress() );
+
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated global version test fixture restored in finally.
+			$GLOBALS['wp_version'] = '6.8-RC1';
+			self::assertSame( '6.8-RC1', RuntimeVersion::raw_wordpress() );
+			self::assertSame( '6.8.0-rc.1', RuntimeVersion::current_wordpress() );
+
+			// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated global version test fixture restored in finally.
+			$GLOBALS['wp_version'] = 'v6.8';
+			self::assertSame( 'v6.8', RuntimeVersion::raw_wordpress() );
+			self::assertNull( RuntimeVersion::current_wordpress() );
+		} finally {
+			if ( $had_global ) {
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Restore prior test global state.
+				$GLOBALS['wp_version'] = $previous;
+			} else {
+				unset( $GLOBALS['wp_version'] );
+			}
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_raw_and_current_wordpress_prefer_wp_get_wp_version_over_tampered_global(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/wp-version-stub.php';
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Simulate tampered $wp_version global in isolated process.
+		$GLOBALS['wp_version']                                = '1.0.0';
+		$GLOBALS['ran_updater_support_test_wp_version_value'] = '6.7-beta2-59000-src';
+		self::assertSame( '6.7-beta2-59000-src', RuntimeVersion::raw_wordpress() );
+		self::assertSame( '6.7.0-beta.2', RuntimeVersion::current_wordpress() );
+
+		// When wp_get_wp_version() is present, invalid or non-string returns never fall back to $GLOBALS['wp_version'].
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Verify tampered global is ignored when wp_get_wp_version() is present.
+		$GLOBALS['wp_version']                                = '6.8.1';
+		$GLOBALS['ran_updater_support_test_wp_version_value'] = '';
+		self::assertSame( '', RuntimeVersion::raw_wordpress() );
+		self::assertNull( RuntimeVersion::current_wordpress() );
+
+		$GLOBALS['ran_updater_support_test_wp_version_value'] = 6.8;
+		self::assertSame( '', RuntimeVersion::raw_wordpress() );
+		self::assertNull( RuntimeVersion::current_wordpress() );
 	}
 }

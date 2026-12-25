@@ -400,8 +400,15 @@ final class TemporaryArchive {
 		}
 	}
 
-	/** @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null */
-	private static function read_stat( string $path ): ?array {
+	/**
+	 * Read a fresh `RegularFileStat::read()` snapshot for a local regular file under a scoped
+	 * warning handler so `open_basedir` restrictions or host error handlers never throw.
+	 *
+	 * Returns null when the path is missing, non-regular, symlinked, non-local, or unreadable.
+	 *
+	 * @return array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null
+	 */
+	public static function read_stat( string $path ): ?array {
 		$stat = self::run_silently( static fn (): ?array => RegularFileStat::read( $path ) );
 		return is_array( $stat ) ? $stat : null;
 	}
@@ -460,27 +467,40 @@ final class TemporaryArchive {
 			&& 0 === preg_match( '/\A(?:[[:alnum:]+.-]{2,}:\/\/|data:)/i', $path );
 	}
 
-	/** Must be called inside `run_silently()`. */
-	private static function is_absent( string $path ): bool {
-		clearstatcache( true, $path );
-		$parent = dirname( $path );
-		clearstatcache( true, $parent );
-		if ( false !== lstat( $path ) || file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
+	/**
+	 * Positively confirm that a local file path does not exist on disk under a scoped warning handler.
+	 *
+	 * Fails closed (returns false) for empty/non-local paths, trailing directory separators, existing
+	 * files/directories/symlinks (including dangling links), missing or unsearchable parent directories,
+	 * `open_basedir` restrictions, and any filesystem warning or error.
+	 */
+	public static function is_absent( string $path ): bool {
+		if ( ! self::is_local_path( $path ) || str_ends_with( $path, '/' ) || str_ends_with( $path, '\\' ) ) {
 			return false;
 		}
-		if ( 'Windows' !== PHP_OS_FAMILY ) {
-			return is_executable( $parent );
-		}
-		$entries = scandir( $parent );
-		if ( ! is_array( $entries ) ) {
-			return false;
-		}
-		foreach ( $entries as $entry ) {
-			if ( 0 === strcasecmp( $entry, basename( $path ) ) ) {
-				return false;
+		return true === self::run_silently(
+			static function () use ( $path ): bool {
+				clearstatcache( true, $path );
+				$parent = dirname( $path );
+				clearstatcache( true, $parent );
+				if ( false !== lstat( $path ) || file_exists( $path ) || is_link( $path ) || ! is_dir( $parent ) ) {
+					return false;
+				}
+				if ( 'Windows' !== PHP_OS_FAMILY ) {
+					return is_executable( $parent );
+				}
+				$entries = scandir( $parent );
+				if ( ! is_array( $entries ) ) {
+					return false;
+				}
+				foreach ( $entries as $entry ) {
+					if ( 0 === strcasecmp( $entry, basename( $path ) ) ) {
+						return false;
+					}
+				}
+				return true;
 			}
-		}
-		return true;
+		);
 	}
 
 	/**

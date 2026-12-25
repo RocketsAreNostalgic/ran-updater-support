@@ -1129,6 +1129,83 @@ final class TemporaryArchiveTest extends TestCase {
 		}
 	}
 
+	public function test_read_stat_and_is_absent_handle_local_paths_errors_and_parent_visibility(): void {
+		$dir = sys_get_temp_dir() . '/ran-archive-probe-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for stat/absence tests.
+		self::assertTrue( mkdir( $dir, 0700, true ) );
+		$file    = $dir . '/archive.zip';
+		$missing = $dir . '/absent.zip';
+		$symlink = $dir . '/link.zip';
+		$dangled = $dir . '/dangling.zip';
+		$locked  = $dir . '/unsearchable';
+		$child   = $locked . '/missing.zip';
+		try {
+			self::write( $file, 'probe-payload' );
+			$stat = TemporaryArchive::read_stat( $file );
+			self::assertIsArray( $stat );
+			self::assertSame( RegularFileStat::read( $file ), $stat );
+			self::assertFalse( TemporaryArchive::is_absent( $file ) );
+			self::assertFalse( TemporaryArchive::is_absent( $file . '/' ) );
+			self::assertFalse( TemporaryArchive::is_absent( $file . '\\' ) );
+
+			self::assertNull( TemporaryArchive::read_stat( $missing ) );
+			self::assertTrue( TemporaryArchive::is_absent( $missing ) );
+			self::assertFalse( TemporaryArchive::is_absent( $dir . '/no-such-parent/absent.zip' ) );
+			self::assertNull( TemporaryArchive::read_stat( $dir ) );
+			self::assertFalse( TemporaryArchive::is_absent( $dir ) );
+
+			if ( function_exists( 'symlink' ) && @symlink( $file, $symlink ) && @symlink( $missing, $dangled ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+				self::assertNull( TemporaryArchive::read_stat( $symlink ) );
+				self::assertFalse( TemporaryArchive::is_absent( $symlink ) );
+				self::assertNull( TemporaryArchive::read_stat( $dangled ) );
+				self::assertFalse( TemporaryArchive::is_absent( $dangled ) );
+			}
+
+			foreach ( array( '', '   ', $missing . "\0", 'file://' . $missing, 'https://example.org/a.zip', 'data:text/plain,abc' ) as $non_local ) {
+				self::assertNull( TemporaryArchive::read_stat( $non_local ) );
+				self::assertFalse( TemporaryArchive::is_absent( $non_local ) );
+			}
+
+			// Custom warning-to-exception error handler must never escape read_stat() or is_absent().
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verify scoped warning suppression against a throwing host handler.
+			set_error_handler(
+				static function ( int $severity, string $message ): never {
+					throw new RuntimeException( $message, $severity );
+				}
+			);
+			try {
+				self::assertNull( TemporaryArchive::read_stat( $missing ) );
+				self::assertTrue( TemporaryArchive::is_absent( $missing ) );
+			} finally {
+				restore_error_handler();
+			}
+
+			if ( 'Windows' !== PHP_OS_FAMILY ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify unsearchable parent directory fails closed.
+				if ( mkdir( $locked, 0700 ) && chmod( $locked, 0000 ) && ! is_executable( $locked ) ) {
+					self::assertFalse( TemporaryArchive::is_absent( $child ) );
+				}
+			}
+		} finally {
+			if ( is_dir( $locked ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing temp fixture directory.
+				chmod( $locked, 0700 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temp fixture directory.
+				rmdir( $locked );
+			}
+			foreach ( array( $symlink, $dangled, $file ) as $entry ) {
+				if ( is_link( $entry ) || is_file( $entry ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temp fixture entries.
+					unlink( $entry );
+				}
+			}
+			if ( is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temp fixture directory.
+				rmdir( $dir );
+			}
+		}
+	}
+
 	private static function allocate(): string {
 		$path = tempnam( sys_get_temp_dir(), 'ran-archive-' );
 		self::assertIsString( $path );
