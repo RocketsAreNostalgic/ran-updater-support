@@ -56,7 +56,7 @@ The package isn't on Packagist yet, so add its GitHub repository to your `compos
 
 Replace the version with the newest release in [Releases](https://github.com/RocketsAreNostalgic/ran-updater-support/releases). Pin an exact version while the package is in beta, because beta releases can change behavior.
 
-ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstring` and `ext-intl` too: `collision_key()` returns `null` for paths it can't compare safely without them. `ZipArchiveInspector` requires `ext-zip`.
+ZIP paths must be ASCII by default. If you allow UTF-8 paths, install `ext-mbstring` and `ext-intl` too: `collision_key()` returns `null` and `collision_failure()` returns a failure code for paths they can't compare safely without them. `ZipArchiveInspector` requires `ext-zip`.
 
 ## What does it leave to you?
 
