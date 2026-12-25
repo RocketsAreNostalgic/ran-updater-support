@@ -4,9 +4,9 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, HTTP transfer policy, WordPress updater locking, and direct filesystem checks.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, HTTP transfer policy, WordPress updater locking, direct filesystem checks, and `WP_Upgrader` lifecycle support.
 
-Every class here lives under `RAN\UpdaterSupport\V1` and makes no network requests. Except for `WordPressUpdaterLock` and `WordPressDirectFilesystem`, which coordinate with WordPress's database, object cache, or filesystem globals when called, every helper is stateless and runs without WordPress.
+Every class here lives under `RAN\UpdaterSupport\V1` and makes no network requests. Except for `WordPressUpdaterLock`, `WordPressDirectFilesystem`, and `WordPressUpgraderSupport`, which coordinate with WordPress's database, object cache, hooks, or filesystem globals when called, every helper is stateless and runs without WordPress.
 
 | If you need to | Use |
 | --- | --- |
@@ -18,6 +18,7 @@ Every class here lives under `RAN\UpdaterSupport\V1` and makes no network reques
 | Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
 | Take WordPress's update lock, and refuse while a WordPress Core upgrade is running | [WordPressUpdaterLock](#wordpressupdaterlock) |
 | Confirm WordPress is configured for the direct filesystem method | [WordPressDirectFilesystem](#wordpressdirectfilesystem) |
+| Inspect `.maintenance`, recover `WP_Upgrader` temp backups, clean upgrader hooks, and unwind removable output buffers | [WordPressUpgraderSupport](#wordpressupgradersupport) |
 
 ## WordPressHeaders
 
@@ -237,6 +238,31 @@ $ready = WordPressDirectFilesystem::is_available( require_wordpress: true, memoi
 | `is_direct_instance()` | `WordPressDirectFilesystem::is_direct_instance( mixed $filesystem ): bool` | Returns `true` only for a `WP_Filesystem_Direct` object whose `$method` is `''` or `'direct'`. |
 | `is_available()` | `WordPressDirectFilesystem::is_available( bool $require_wordpress = true, bool $memoize_method = false, bool $allow_fallback_without_probe = false ): bool` | Fails closed if `FS_METHOD` is defined to a non-direct value, if `$GLOBALS['wp_filesystem']` is set to a non-direct instance, or if `get_filesystem_method()` returns anything other than `'direct'`. Loads `ABSPATH/wp-admin/includes/file.php` when needed and optionally memoizes `get_filesystem_method()` per request. When `get_filesystem_method()` is absent, `require_wordpress: false` returns `true` (if no non-direct `FS_METHOD` or `$wp_filesystem` is set), while `allow_fallback_without_probe: true` accepts explicit `FS_METHOD === 'direct'` or an initialized direct `$wp_filesystem` global. |
 | `reset_cache()` | `WordPressDirectFilesystem::reset_cache(): void` | Clears the per-request `get_filesystem_method()` memoization cache (intended for isolated tests). |
+
+## WordPressUpgraderSupport
+
+Shared `WP_Upgrader` lifecycle helpers with `object`-typed `$upgrader` parameters so callers share `.maintenance` expiry checks, temp-backup recovery, upgrader hook cleanup, and output-buffer unwinding without adding WordPress stubs to this package.
+
+```php
+use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
+
+$in_maintenance = WordPressUpgraderSupport::is_maintenance_active();
+$theme_args     = WordPressUpgraderSupport::theme_cache_action_arguments();
+// ... run upgrader ...
+WordPressUpgraderSupport::cleanup_upgrader_hooks( $upgrader, $theme_args );
+WordPressUpgraderSupport::clean_output_buffers( $ob_level );
+```
+
+| Constant / Method | Signature / Value | Contract |
+| --- | --- | --- |
+| `MAINTENANCE_TIMEOUT` | `600` | WordPress Core maintenance-mode expiry window in seconds (10 minutes). |
+| `is_maintenance_active()` | `WordPressUpgraderSupport::is_maintenance_active( ?string $maintenance_path = null, ?int $now = null ): bool` | Checks `$maintenance_path` (or `ABSPATH . '.maintenance'` when `null`) without executing PHP. Returns `false` when the file is absent or `$upgrading` is at least `600` seconds old (`($now ?? time()) - $upgrading >= 600`); fails closed (`true`) when `ABSPATH` is undefined/blank, the path is blank, contains a NUL byte, or uses a stream wrapper, or the marker is a symlink, non-regular file, unreadable, over 512 bytes, or malformed. |
+| `restore_unscheduled_temp_backups()` | `WordPressUpgraderSupport::restore_unscheduled_temp_backups( object $upgrader, ?array $only_backup, string $installed_directory ): ?bool` | Reflects `WP_Upgrader::$temp_backups` and `$temp_restores` to restore moved backups not already queued in `$temp_restores`, scoped to `$only_backup` when provided so sibling bulk items are untouched. Temporarily scopes `$temp_restores` around `restore_temp_backup()` and restores the prior queue in `finally`. Returns `null` when `restore_temp_backup()` is unavailable or no matching unscheduled backup exists, `true` when restoration returned `true` and `restored_directory_exists( $installed_directory )` is `true`, and `false` on failure or reflection/type errors. |
+| `detach_temp_backup_entry()` | `WordPressUpgraderSupport::detach_temp_backup_entry( object $upgrader, ?array $only_backup, bool $delete ): void` | Removes `$only_backup` (or all entries when `null`) from `WP_Upgrader::$temp_backups` while preserving sibling entries. When `$delete` is `true` and the matching entry was present, runs `delete_temp_backup()` scoped to the detached entry before writing back only the remaining entries. Swallows best-effort cleanup errors. |
+| `restored_directory_exists()` | `WordPressUpgraderSupport::restored_directory_exists( string $installed_directory ): bool` | Trims trailing separators and `/.` segments, clears stat cache, and returns `true` only when the local path exists as a non-symlink directory (`is_dir() && ! is_link()`). Rejects empty/root paths, NUL bytes, and stream-wrapper URIs. |
+| `theme_cache_action_arguments()` | `WordPressUpgraderSupport::theme_cache_action_arguments(): ?int` | Reads the `accepted_args` integer of `wp_clean_themes_cache` at priority `9` on `$GLOBALS['wp_filter']['upgrader_process_complete']` when it is a `WP_Hook`, or returns `null`. |
+| `cleanup_upgrader_hooks()` | `WordPressUpgraderSupport::cleanup_upgrader_hooks( object $upgrader, ?int $theme_cache_args = null ): void` | Detaches `Plugin_Upgrader` (`delete_old_plugin`, `check_package`) or `Theme_Upgrader` (`current_before`, `current_after`, `delete_old_theme`, `check_package`, `check_parent_theme_filter`) filters when callable on `$upgrader`, and either removes or re-registers priority-9 `wp_clean_themes_cache` using `$theme_cache_args`. No-op for other objects or when WordPress hook functions are absent. |
+| `clean_output_buffers()` | `WordPressUpgraderSupport::clean_output_buffers( int $target_level ): void` | Unwinds nested removable output buffers (`PHP_OUTPUT_HANDLER_REMOVABLE`) down to `max( 0, $target_level )`, stopping cleanly without notices if a non-removable buffer is reached or `ob_end_clean()` returns `false`. |
 
 ## Copying helpers into your own namespace
 

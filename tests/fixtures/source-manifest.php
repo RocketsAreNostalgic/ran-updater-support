@@ -80,6 +80,10 @@ return array(
 			'sha256' => 'd24d0b2e5c95f08685cadbdb077dd1707fe34ba280443c7d293cf756f988b1a4',
 			'bytes'  => 2324,
 		),
+		'WordPressUpgraderSupport.php'       => array(
+			'sha256' => '3cad860db60933ccdd2c2f37f9a85cebc933c5c4461ca994d1d4b661fbdafbad',
+			'bytes'  => 9895,
+		),
 		'ZipArchiveInspector.php'            => array(
 			'sha256' => '3d59f4f90315870edcb81ae9f3ee54f86ba37fbca6a6c7f7ece74db0a500981d',
 			'bytes'  => 12054,
