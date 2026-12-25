@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0-beta.22](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.21...v1.0.0-beta.22) (2026-12-25)
+
+
+### Features
+
+* **upgrader:** add shared WordPressUpgraderSupport helpers ([#140](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/140)) ([0400ae9](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/0400ae9e0be8e49b06a2ff255e615ddaa0ebfc00))
+
+
+### Bug Fixes
+
+* **archive:** fold UTF-8 paths in collision_failure() ([#134](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/134)) ([613fbb2](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/613fbb226de16dd7eb8bb25779ad9438eb2cbce6))
+* expose archive/WP helpers and multi-network lock checks ([#139](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/139)) ([2bb1e1c](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/2bb1e1cb8d9f74aa1f5ab4bfa88e9a73c96e69b2))
+
 ## [1.0.0-beta.21](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.20...v1.0.0-beta.21) (2026-12-24)
 
 
