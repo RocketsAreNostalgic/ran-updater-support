@@ -22,8 +22,8 @@ tells you what's wrong without repeating the name.
 | --- | --- | --- |
 | A file name in an archive | `path_failure()`, or `inspect_path()` for the cleaned-up name and the reason together | `ArchiveSafety::PATH_FAILURES` |
 | An archive entry that isn't a normal file or folder | `entry_type_reason()` | `ArchiveSafety::ENTRY_TYPE_REASONS` |
-| Two entries that would overwrite each other | `collision_failure()` | `ArchiveSafety::COLLISION_FAILURES` |
-| A non-ASCII path that cannot be collision-folded safely | `collision_key()` (`&$reason`) | `ArchiveSafety::COLLISION_KEY_FAILURES` |
+| Two entries that would overwrite each other | `collision_failure()` | `ArchiveSafety::COLLISION_FAILURES` (or `ArchiveSafety::COLLISION_KEY_FAILURES` if a non-ASCII path cannot be folded safely) |
+| A non-ASCII path that cannot be collision-folded safely | `collision_key()` (`&$reason`) or `collision_failure()` | `ArchiveSafety::COLLISION_KEY_FAILURES` |
 | An empty archive, or too many entries | `entry_count_failure()` | `ArchiveSafety::ENTRY_COUNT_FAILURES` |
 | An entry's size or compression | `entry_size_failure()` | `ArchiveSafety::ENTRY_SIZE_FAILURES` |
 | Encryption, unreadable details, or the total size | `entry_policy_failure()`, which also checks size | `ArchiveSafety::ENTRY_POLICY_FAILURES` |

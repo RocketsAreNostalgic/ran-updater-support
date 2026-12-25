@@ -315,6 +315,78 @@ final class ArchivePolicyTest extends TestCase {
 		$bad_reason = null;
 		self::assertNull( ArchiveSafety::collision_key( "plugin/\xff.svg", $bad_reason ) );
 		self::assertSame( 'utf8_normalization_failed', $bad_reason );
+
+		$dotted_reason = null;
+		$dotted_key    = ArchiveSafety::collision_key( "plugin/\u{0130}.php", $dotted_reason );
+		if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+			self::assertIsString( $dotted_key );
+			self::assertNull( $dotted_reason );
+			$re_reason = null;
+			self::assertSame( $dotted_key, ArchiveSafety::collision_key( $dotted_key, $re_reason ) );
+			self::assertNull( $re_reason );
+		} elseif ( ! class_exists( \Normalizer::class ) ) {
+			self::assertNull( $dotted_key );
+			self::assertSame( 'utf8_intl_unavailable', $dotted_reason );
+		}
+	}
+
+	public function test_collision_failure_detects_utf8_case_and_file_parent_collisions(): void {
+		$uber_upper = ArchiveSafety::normalize_path( 'plugin/Über.php', allow_utf8: true );
+		$uber_lower = ArchiveSafety::normalize_path( 'plugin/über.php', allow_utf8: true );
+		$other_utf8 = ArchiveSafety::normalize_path( 'plugin/Ärger.php', allow_utf8: true );
+		$uber_file  = ArchiveSafety::normalize_path( 'plugin/Über', allow_utf8: true );
+		$uber_child = ArchiveSafety::normalize_path( 'plugin/über/child.php', allow_utf8: true );
+
+		self::assertIsArray( $uber_upper );
+		self::assertIsArray( $uber_lower );
+		self::assertIsArray( $other_utf8 );
+		self::assertIsArray( $uber_file );
+		self::assertIsArray( $uber_child );
+
+		if ( function_exists( 'mb_convert_case' ) ) {
+			self::assertSame( 'path_duplicate', ArchiveSafety::collision_failure( array( $uber_upper, $uber_lower ) ) );
+			self::assertSame( 'file_parent_collision', ArchiveSafety::collision_failure( array( $uber_file, $uber_child ) ) );
+			self::assertNull( ArchiveSafety::collision_failure( array( $uber_upper, $other_utf8 ) ) );
+		} else {
+			self::assertSame( 'utf8_mbstring_unavailable', ArchiveSafety::collision_failure( array( $uber_upper, $uber_lower ) ) );
+		}
+	}
+
+	public function test_collision_failure_detects_utf8_normalization_collisions_and_fails_closed(): void {
+		$cafe_nfc  = ArchiveSafety::normalize_path( "plugin/caf\u{00E9}.php", allow_utf8: true );
+		$cafe_nfd  = ArchiveSafety::normalize_path( "plugin/cafe\u{0301}.php", allow_utf8: true );
+		$nfc_file  = ArchiveSafety::normalize_path( "plugin/caf\u{00E9}", allow_utf8: true );
+		$nfd_child = ArchiveSafety::normalize_path( "plugin/cafe\u{0301}/child.php", allow_utf8: true );
+
+		self::assertIsArray( $cafe_nfc );
+		self::assertIsArray( $cafe_nfd );
+		self::assertIsArray( $nfc_file );
+		self::assertIsArray( $nfd_child );
+
+		if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+			self::assertSame( 'path_duplicate', ArchiveSafety::collision_failure( array( $cafe_nfc, $cafe_nfd ) ) );
+			self::assertSame( 'path_duplicate', ArchiveSafety::collision_failure( array( $cafe_nfd, $cafe_nfc ) ) );
+			self::assertSame( 'file_parent_collision', ArchiveSafety::collision_failure( array( $nfc_file, $nfd_child ) ) );
+			self::assertSame( 'file_parent_collision', ArchiveSafety::collision_failure( array( $nfd_child, $nfc_file ) ) );
+		} elseif ( ! class_exists( \Normalizer::class ) ) {
+			self::assertSame( 'utf8_intl_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfd ) ) );
+			self::assertSame( 'utf8_intl_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfc, $cafe_nfd ) ) );
+		} else {
+			self::assertSame( 'utf8_mbstring_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfc, $cafe_nfd ) ) );
+		}
+
+		// Invalid UTF-8 cannot be safely folded and must fail closed.
+		self::assertSame(
+			'utf8_normalization_failed',
+			ArchiveSafety::collision_failure(
+				array(
+					array(
+						'path'      => "plugin/\xff.php",
+						'directory' => false,
+					),
+				)
+			)
+		);
 	}
 
 	public function test_checkcons_rejects_mismatched_local_and_central_headers(): void {

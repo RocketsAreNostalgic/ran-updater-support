@@ -17,8 +17,8 @@ return array(
 	'namespace' => 'RAN\\UpdaterSupport\\V1',
 	'files'     => array(
 		'ArchiveSafety.php'                  => array(
-			'sha256' => '7f38d58e156a59c4abf1cc3a2063ed8582ba445f68beacfa4f76ec15f20be7a0',
-			'bytes'  => 15617,
+			'sha256' => '01d29d0f7aba9071cdea69ffd21c80711a5b8c5996b7b1419da3177f06c730ac',
+			'bytes'  => 16757,
 		),
 		'FailureText.php'                    => array(
 			'sha256' => 'd4b2e1d0e1a65398aa3272e57eb0ccc74bb4c698976172f3cc8d4732a2c74547',

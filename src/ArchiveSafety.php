@@ -30,9 +30,11 @@ final class ArchiveSafety {
 	);
 
 	/**
-	 * Closed vocabulary returned by collision_failure().
+	 * Closed collision vocabulary returned by collision_failure().
 	 *
-	 * Fixed identifiers only; none carries archive text.
+	 * Fixed identifiers only; none carries archive text. When a non-ASCII entry
+	 * path cannot be safely folded, collision_failure() returns a code from
+	 * COLLISION_KEY_FAILURES instead.
 	 */
 	public const COLLISION_FAILURES = array(
 		'path_duplicate',
@@ -40,7 +42,8 @@ final class ArchiveSafety {
 	);
 
 	/**
-	 * Closed vocabulary assigned to $reason when collision_key() returns null.
+	 * Closed vocabulary assigned to $reason when collision_key() returns null,
+	 * and returned by collision_failure() when a non-ASCII path cannot be folded.
 	 *
 	 * Fixed identifiers only; none carries archive text.
 	 */
@@ -414,6 +417,14 @@ final class ArchiveSafety {
 				$reason = 'utf8_normalization_failed';
 				return null;
 			}
+		} else {
+			// Full case folding can decompose precomposed characters (such as U+0130) into
+			// combining sequences that cannot be canonically normalized without \Normalizer.
+			$folded_needs_intl = preg_match( '/\p{M}/u', $folded );
+			if ( 0 !== $folded_needs_intl ) {
+				$reason = false === $folded_needs_intl ? 'utf8_normalization_failed' : 'utf8_intl_unavailable';
+				return null;
+			}
 		}
 
 		if ( substr_count( $folded, '/' ) !== substr_count( $path, '/' ) ) {
@@ -424,11 +435,24 @@ final class ArchiveSafety {
 		return $folded;
 	}
 
-	/** @param list<array{path:string,directory:bool}> $entries */
+	/**
+	 * Detect duplicate paths or file-used-as-parent collisions across normalized entries.
+	 *
+	 * Folds each entry path with collision_key() so ASCII and UTF-8 case or canonical
+	 * normalization equivalents collide consistently. Returns a code from COLLISION_FAILURES,
+	 * or from COLLISION_KEY_FAILURES when a non-ASCII path cannot be safely folded.
+	 *
+	 * @param list<array{path:string,directory:bool}> $entries
+	 */
 	public static function collision_failure( array $entries ): ?string {
 		$entries_by_path = array();
 		foreach ( $entries as $entry ) {
-			$key = strtolower( $entry['path'] ) . '/';
+			$key_reason = null;
+			$folded     = self::collision_key( $entry['path'], $key_reason );
+			if ( null === $folded ) {
+				return $key_reason ?? 'utf8_normalization_failed';
+			}
+			$key = $folded . '/';
 			if ( isset( $entries_by_path[ $key ] ) ) {
 				return 'path_duplicate';
 			}

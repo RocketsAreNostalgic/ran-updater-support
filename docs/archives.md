@@ -90,9 +90,7 @@ All three accept relative paths with at most one optional trailing `/` (which se
 
 ### ASCII vs. UTF-8 paths
 
-All three methods allow ASCII paths only by default. Pass `allow_utf8: true` only when your extractor also checks destination-filesystem equivalences such as Unicode normalization and non-ASCII case folding.
-
-Without those extra checks, two visually identical UTF-8 filenames could overwrite each other on a normalizing filesystem without `collision_failure()` noticing. When `allow_utf8: true` is set, valid UTF-8 spellings are preserved unchanged.
+All three methods allow ASCII paths only by default. Pass `allow_utf8: true` only when your extractor also enforces destination-filesystem collision rules (for example, via `collision_failure()` or `collision_key()`). When `allow_utf8: true` is set, valid UTF-8 spellings are preserved unchanged in the normalized entry while collision checks fold case and canonical normalization.
 
 ### Path limits and failure codes
 
@@ -190,18 +188,19 @@ $collision = ArchiveSafety::collision_failure(
 ); // 'path_duplicate'
 ```
 
-`collision_failure()` folds ASCII case (`A`–`Z` to `a`–`z`) and compares all other bytes exactly. Explicit and implicit directories are allowed; duplicate paths and files used as parent directories are rejected.
+`collision_failure()` folds each entry path via `collision_key()` so ASCII case, Unicode case pairs (such as `Über.php` vs. `über.php`), and canonical NFC/NFD equivalents (such as composed vs. decomposed `café.php`) collide consistently. Explicit and implicit directories are allowed; duplicate paths and files used as parent directories are rejected. When a non-ASCII entry path cannot be folded safely, `collision_failure()` fails closed with the corresponding code from `COLLISION_KEY_FAILURES`.
 
 | Constant | Reason code | When it is returned |
 | --- | --- | --- |
-| `COLLISION_FAILURES` | `path_duplicate` | Two entries normalize to the same ASCII-folded path (regardless of file vs. directory). |
-| `COLLISION_FAILURES` | `file_parent_collision` | A non-directory entry sits at a path that another entry uses as a parent directory (for example, file `a/b` and entry `a/b/c`). |
+| `COLLISION_FAILURES` | `path_duplicate` | Two entries fold to the same collision key (regardless of file vs. directory). |
+| `COLLISION_FAILURES` | `file_parent_collision` | A non-directory entry sits at a folded path that another entry uses as a parent directory (for example, file `a/b` and entry `a/b/c`). |
+| `COLLISION_KEY_FAILURES` | `utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable` | A non-ASCII entry path cannot be folded safely by `collision_key()`. |
 
 `collision_failure()` does not report which path collided. If you display a conflicting path in your own diagnostics, take it from your input list and escape and bound it as untrusted publisher text.
 
 ### Unicode collision keys
 
-When admitting UTF-8 paths (`allow_utf8: true`), use `ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` to fold paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable.
+`ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` (called internally by `collision_failure()` and `ZipArchiveInspector::scan_inventory()`) folds paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable—including when `ext-intl` is absent and a path contains or folds into combining marks.
 
 ## Inspecting a local ZIP file with `ZipArchiveInspector`
 
