@@ -81,8 +81,8 @@ return array(
 			'bytes'  => 2324,
 		),
 		'WordPressUpgraderSupport.php'       => array(
-			'sha256' => '3cad860db60933ccdd2c2f37f9a85cebc933c5c4461ca994d1d4b661fbdafbad',
-			'bytes'  => 9895,
+			'sha256' => '3d0adf3dfea447c6289c8482be7af03219251569c51f284cbb1fdab7ab8d485d',
+			'bytes'  => 10572,
 		),
 		'ZipArchiveInspector.php'            => array(
 			'sha256' => '3d59f4f90315870edcb81ae9f3ee54f86ba37fbca6a6c7f7ece74db0a500981d',

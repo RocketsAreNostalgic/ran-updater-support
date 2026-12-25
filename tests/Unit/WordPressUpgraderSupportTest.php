@@ -63,12 +63,9 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 		// Missing file is inactive; blank/stream-wrapper/NUL paths fail closed.
 		self::assertFalse( WordPressUpgraderSupport::is_maintenance_active( $path, $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( '', $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( '   ', $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( "bad\0path", $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( 'php://memory', $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( 'data:text/plain,x', $now ) );
-		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( null, $now ) );
+		foreach ( array( '', '   ', "bad\0path", 'php://memory', 'data:text/plain,x', null ) as $invalid_path ) {
+			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $invalid_path, $now ) );
+		}
 
 		// Active at 599s, expired at 600s, active for future timestamps, and supports optional closing tag.
 		self::write_file( $path, '<?php $upgrading = ' . ( $now - 599 ) . '; ?>' );
@@ -109,14 +106,62 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		self::assertTrue( symlink( $this->temp_root . '/missing-target', $dangling_link ) );
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $dangling_link, $now ) );
 
-		// Unreadable regular .maintenance file fails closed as active (when not running as root).
+		// Unreadable regular .maintenance file and unsearchable parent directory fail closed as active (when not running as root).
 		if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
 			$unreadable = $this->temp_root . '/unreadable-maintenance';
 			self::write_file( $unreadable, '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model an unreadable .maintenance file.
 			self::assertTrue( chmod( $unreadable, 0000 ) );
 			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $unreadable, $now ) );
+
+			$locked_dir = $this->temp_root . '/locked-parent';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create parent directory for unsearchable-parent fail-closed test.
+			self::assertTrue( mkdir( $locked_dir, 0700 ) );
+			self::write_file( $locked_dir . '/.maintenance', '<?php $upgrading = ' . ( $now - 10 ) . '; ?>' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make parent directory unsearchable so absence cannot be verified.
+			self::assertTrue( chmod( $locked_dir, 0000 ) );
+			try {
+				self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/.maintenance', $now ) );
+				self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/absent', $now ) );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore parent directory permissions for teardown.
+				chmod( $locked_dir, 0700 );
+			}
 		}
+
+		// Missing parent directory fails closed because absence cannot be confirmed.
+		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $this->temp_root . '/no-such-dir/.maintenance', $now ) );
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_is_maintenance_active_fails_closed_under_blank_abspath(): void {
+		$now = 1700001000;
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- Models whitespace-only ABSPATH constant.
+		define( 'ABSPATH', '   ' );
+		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( null, $now ) );
+	}
+
+	public function test_is_maintenance_active_fails_closed_under_open_basedir_without_warnings(): void {
+		$now     = 1700001000;
+		$allowed = $this->temp_root . '/allowed';
+		$blocked = $this->temp_root . '/blocked';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated open_basedir test directories.
+		self::assertTrue( mkdir( $allowed, 0700 ) && mkdir( $blocked, 0700 ) );
+		self::write_file( $blocked . '/.maintenance', '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
+
+		$allowed_real = realpath( $allowed );
+		$basedir      = ( is_string( $allowed_real ) ? $allowed_real : $allowed ) . PATH_SEPARATOR . dirname( __DIR__, 2 );
+		$probe        = self::run_php_probe(
+			array( '-d', 'display_errors=1', '-d', 'open_basedir=' . $basedir, dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php', '--maintenance', $blocked . '/.maintenance', $blocked . '/missing', $allowed . '/absent' )
+		);
+		self::assertSame( 0, $probe['exit'], $probe['stderr'] );
+		self::assertSame( '', $probe['stderr'] );
+		$decoded = json_decode( $probe['stdout'], true, 512, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $decoded );
+		self::assertTrue( $decoded[ $blocked . '/.maintenance' ]['maintenance_active'] ?? null );
+		self::assertTrue( $decoded[ $blocked . '/missing' ]['maintenance_active'] ?? null );
+		self::assertFalse( $decoded[ $allowed . '/absent' ]['maintenance_active'] ?? null );
 	}
 
 	#[RunInSeparateProcess]
@@ -143,19 +188,12 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		$link = $this->temp_root . '/plugin-link';
 		self::assertTrue( symlink( $real_dir, $link ) );
 
-		self::assertTrue( WordPressUpgraderSupport::restored_directory_exists( $real_dir ) );
-		self::assertTrue( WordPressUpgraderSupport::restored_directory_exists( $real_dir . '/' ) );
-		self::assertTrue( WordPressUpgraderSupport::restored_directory_exists( $real_dir . '/.' ) );
-
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $link ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $link . '/' ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $link . '/.' ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $file ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $this->temp_root . '/missing' ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( '' ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( '/' ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $real_dir . "\0" ) );
-		self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( 'php://temp' ) );
+		foreach ( array( $real_dir, $real_dir . '/', $real_dir . '/.' ) as $valid_dir ) {
+			self::assertTrue( WordPressUpgraderSupport::restored_directory_exists( $valid_dir ) );
+		}
+		foreach ( array( $link, $link . '/', $link . '/.', $file, $this->temp_root . '/missing', '', '/', $real_dir . "\0", 'php://temp' ) as $invalid_dir ) {
+			self::assertFalse( WordPressUpgraderSupport::restored_directory_exists( $invalid_dir ) );
+		}
 	}
 
 	public function test_restore_unscheduled_temp_backups_scopes_to_target_and_restores_prior_queue(): void {
@@ -167,57 +205,41 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		$sibling_backup = self::backup_entry( 'other' );
 		$prior_restore  = self::backup_entry( 'already-queued' );
 
-		$upgrader = self::make_temp_backup_stub(
-			array( $target_backup, $sibling_backup, $prior_restore ),
-			array( $prior_restore )
-		);
+		$upgrader = self::make_temp_backup_stub( array( $target_backup, $sibling_backup, $prior_restore ), array( $prior_restore ) );
 
 		// Scoped restore runs only $target_backup and restores prior $temp_restores afterward.
-		self::assertTrue(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $installed_dir )
-		);
+		self::assertTrue( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $installed_dir ) );
 		self::assertSame( array( array( $target_backup ) ), $upgrader->seen_restores );
 		self::assertSame( array( $prior_restore ), $upgrader->read_temp_restores() );
 
 		// Already-scheduled backup returns null without calling restore_temp_backup().
-		self::assertNull(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $prior_restore, $installed_dir )
-		);
+		self::assertNull( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $prior_restore, $installed_dir ) );
 		self::assertCount( 1, $upgrader->seen_restores );
 
 		// Unscoped restore (null $only_backup) restores all unscheduled unique backups.
-		$unscoped = self::make_temp_backup_stub(
-			array( $target_backup, $target_backup, $sibling_backup, $prior_restore ),
-			array( $prior_restore )
-		);
-		self::assertTrue(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $unscoped, null, $installed_dir )
-		);
+		$unscoped = self::make_temp_backup_stub( array( $target_backup, $target_backup, $sibling_backup, $prior_restore ), array( $prior_restore ) );
+		self::assertTrue( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $unscoped, null, $installed_dir ) );
 		self::assertSame( array( array( $target_backup, $sibling_backup ) ), $unscoped->seen_restores );
 		self::assertSame( array( $prior_restore ), $unscoped->read_temp_restores() );
 
 		// Symlinked or missing target directory returns false even when restore_temp_backup() returns true.
 		$symlink_dir = $this->temp_root . '/installed-link';
 		self::assertTrue( symlink( $installed_dir, $symlink_dir ) );
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $symlink_dir )
-		);
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $this->temp_root . '/missing' )
-		);
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $symlink_dir ) );
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $upgrader, $target_backup, $this->temp_root . '/missing' ) );
 
-		// False return, throwing restore, missing properties, and non-array properties fail closed (false).
+		// False return, truthy object (WP_Error), throwing restore, missing properties, and non-array properties fail closed (false).
 		$failing                = self::make_temp_backup_stub( array( $target_backup ), array() );
 		$failing->restore_value = false;
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $failing, $target_backup, $installed_dir )
-		);
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $failing, $target_backup, $installed_dir ) );
+
+		$wp_error_like                = self::make_temp_backup_stub( array( $target_backup ), array() );
+		$wp_error_like->restore_value = new stdClass();
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $wp_error_like, $target_backup, $installed_dir ) );
 
 		$throwing                = self::make_temp_backup_stub( array( $target_backup ), array( $prior_restore ) );
 		$throwing->throw_restore = true;
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $throwing, $target_backup, $installed_dir )
-		);
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $throwing, $target_backup, $installed_dir ) );
 		self::assertSame( array( $prior_restore ), $throwing->read_temp_restores() );
 
 		$missing_props = new class() {
@@ -225,9 +247,7 @@ final class WordPressUpgraderSupportTest extends TestCase {
 				return true;
 			}
 		};
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $missing_props, $target_backup, $installed_dir )
-		);
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $missing_props, $target_backup, $installed_dir ) );
 
 		$corrupt_props = new class() {
 			protected string $temp_backups = 'not-an-array';
@@ -237,14 +257,10 @@ final class WordPressUpgraderSupportTest extends TestCase {
 				return true;
 			}
 		};
-		self::assertFalse(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( $corrupt_props, $target_backup, $installed_dir )
-		);
+		self::assertFalse( WordPressUpgraderSupport::restore_unscheduled_temp_backups( $corrupt_props, $target_backup, $installed_dir ) );
 
 		// Object without restore_temp_backup() returns null.
-		self::assertNull(
-			WordPressUpgraderSupport::restore_unscheduled_temp_backups( new stdClass(), $target_backup, $installed_dir )
-		);
+		self::assertNull( WordPressUpgraderSupport::restore_unscheduled_temp_backups( new stdClass(), $target_backup, $installed_dir ) );
 	}
 
 	public function test_detach_temp_backup_entry_preserves_siblings_and_handles_delete_errors(): void {
@@ -279,6 +295,18 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		WordPressUpgraderSupport::detach_temp_backup_entry( $unscoped, null, true );
 		self::assertSame( array( array( $target_backup, $sibling_backup ) ), $unscoped->seen_deletes );
 		self::assertSame( array(), $unscoped->read_temp_backups() );
+
+		// Object without delete_temp_backup() still detaches handled entry when $delete is true.
+		$no_delete_method = new class( array( $target_backup, $sibling_backup ) ) {
+			/** @param list<array<string, string>> $temp_backups */
+			public function __construct( private array $temp_backups ) {}
+			/** @return list<array<string, string>> */
+			public function read_temp_backups(): array {
+				return $this->temp_backups;
+			}
+		};
+		WordPressUpgraderSupport::detach_temp_backup_entry( $no_delete_method, $target_backup, true );
+		self::assertSame( array( $sibling_backup ), $no_delete_method->read_temp_backups() );
 	}
 
 	#[RunInSeparateProcess]
@@ -296,25 +324,27 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 		// WP_Hook at priority 9 exposes accepted_args; other priorities or non-int counts return null.
 		$hook                = new \WP_Hook();
-		$hook->callbacks[10] = array(
-			'wp_clean_themes_cache' => array( 'accepted_args' => 2 ),
-		);
+		$hook->callbacks[10] = array( 'wp_clean_themes_cache' => array( 'accepted_args' => 2 ) );
 		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Isolated WordPress $wp_filter global test double.
 		$GLOBALS['wp_filter'] = array( 'upgrader_process_complete' => $hook );
 		self::assertNull( WordPressUpgraderSupport::theme_cache_action_arguments() );
 
-		$hook->callbacks[9] = array(
-			'wp_clean_themes_cache' => array( 'accepted_args' => 2 ),
-		);
+		$hook->callbacks[9] = array( 'wp_clean_themes_cache' => array( 'accepted_args' => '2' ) );
+		self::assertNull( WordPressUpgraderSupport::theme_cache_action_arguments() );
+
+		$hook->callbacks[9] = array( 'wp_clean_themes_cache' => array( 'accepted_args' => 2 ) );
 		self::assertSame( 2, WordPressUpgraderSupport::theme_cache_action_arguments() );
 
-		// Plugin_Upgrader detaches delete_old_plugin and check_package.
+		// Plugin_Upgrader detaches upgrade and install filters.
 		$GLOBALS['ran_updater_support_test_hook_log'] = array();
 		$plugin_upgrader                              = new \Plugin_Upgrader();
 		WordPressUpgraderSupport::cleanup_upgrader_hooks( $plugin_upgrader );
 		self::assertSame(
 			array(
+				array( 'remove_filter', 'upgrader_pre_install', array( $plugin_upgrader, 'deactivate_plugin_before_upgrade' ), 10 ),
+				array( 'remove_filter', 'upgrader_pre_install', array( $plugin_upgrader, 'active_before' ), 10 ),
 				array( 'remove_filter', 'upgrader_clear_destination', array( $plugin_upgrader, 'delete_old_plugin' ), 10 ),
+				array( 'remove_filter', 'upgrader_post_install', array( $plugin_upgrader, 'active_after' ), 10 ),
 				array( 'remove_filter', 'upgrader_source_selection', array( $plugin_upgrader, 'check_package' ), 10 ),
 			),
 			$GLOBALS['ran_updater_support_test_hook_log']
@@ -350,6 +380,12 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		self::assertSame( array(), $GLOBALS['ran_updater_support_test_hook_log'] );
 	}
 
+	public function test_cleanup_upgrader_hooks_is_safe_without_wordpress_functions(): void {
+		self::assertFalse( function_exists( 'remove_filter' ) );
+		WordPressUpgraderSupport::cleanup_upgrader_hooks( new stdClass(), 2 );
+		self::assertNull( WordPressUpgraderSupport::theme_cache_action_arguments() );
+	}
+
 	public function test_clean_output_buffers_unwinds_nested_removable_buffers(): void {
 		$base_level = ob_get_level();
 		ob_start();
@@ -360,14 +396,34 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 		WordPressUpgraderSupport::clean_output_buffers( $base_level );
 		self::assertSame( $base_level, ob_get_level() );
+
+		// Negative target_level clamps to 0 without error.
+		ob_start();
+		WordPressUpgraderSupport::clean_output_buffers( -5 );
+		self::assertSame( 0, ob_get_level() );
+		while ( ob_get_level() < $base_level ) {
+			ob_start();
+		}
 	}
 
 	public function test_clean_output_buffers_stops_cleanly_before_non_removable_buffer(): void {
 		$report = $this->temp_root . '/ob-probe.txt';
-		$probe  = dirname( __DIR__ ) . '/fixtures/non-removable-ob-probe.php';
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate non-removable output buffer outside PHPUnit's own stopOutputBuffering() loop.
+		$probe  = self::run_php_probe( array( dirname( __DIR__ ) . '/fixtures/non-removable-ob-probe.php', $report ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local probe summary written by child process.
+		$summary = is_file( $report ) ? trim( (string) file_get_contents( $report ) ) : '';
+
+		self::assertSame( 0, $probe['exit'] );
+		self::assertSame( '1,1,0', $summary );
+	}
+
+	/**
+	 * @param list<string> $args
+	 * @return array{exit:int,stdout:string,stderr:string}
+	 */
+	private static function run_php_probe( array $args ): array {
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate maintained PHP probe fixtures in child subprocesses.
 		$process = proc_open(
-			array( PHP_BINARY, $probe, $report ),
+			array_merge( array( PHP_BINARY ), $args ),
 			array(
 				0 => array( 'pipe', 'r' ),
 				1 => array( 'pipe', 'w' ),
@@ -378,18 +434,17 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		self::assertIsResource( $process );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
 		fclose( $pipes[0] );
-		stream_get_contents( $pipes[1] );
-		stream_get_contents( $pipes[2] );
+		$stdout = (string) stream_get_contents( $pipes[1] );
+		$stderr = (string) stream_get_contents( $pipes[2] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
 		fclose( $pipes[1] );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
 		fclose( $pipes[2] );
-		$exit_code = proc_close( $process );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local probe summary written by child process.
-		$summary = is_file( $report ) ? trim( (string) file_get_contents( $report ) ) : '';
-
-		self::assertSame( 0, $exit_code );
-		self::assertSame( '1,1,0', $summary );
+		return array(
+			'exit'   => proc_close( $process ),
+			'stdout' => $stdout,
+			'stderr' => $stderr,
+		);
 	}
 
 	private static function write_file( string $path, string $contents ): void {

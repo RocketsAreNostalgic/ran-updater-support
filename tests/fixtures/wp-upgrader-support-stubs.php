@@ -17,7 +17,10 @@ if ( ! class_exists( 'WP_Hook', false ) ) {
 if ( ! class_exists( 'Plugin_Upgrader', false ) ) {
 	// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedClassFound, Generic.Files.OneObjectStructurePerFile.MultipleFound, Universal.Files.SeparateFunctionsFromOO.Mixed -- Isolated WordPress core class test double.
 	class Plugin_Upgrader {
+		public function deactivate_plugin_before_upgrade(): void {}
+		public function active_before(): void {}
 		public function delete_old_plugin(): void {}
+		public function active_after(): void {}
 		public function check_package(): void {}
 	}
 }

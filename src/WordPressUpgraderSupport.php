@@ -24,8 +24,9 @@ final class WordPressUpgraderSupport {
 	/**
 	 * Report whether WordPress maintenance mode is active, honoring Core's 10-minute `$upgrading` expiry.
 	 *
-	 * Missing `.maintenance` returns false; missing/blank `ABSPATH`, stream-wrapper or NUL paths,
-	 * symlinks, non-regular entries, unreadable files, and malformed markers fail closed as active.
+	 * Positively absent `.maintenance` returns false; missing/blank `ABSPATH`, unsearchable or missing
+	 * parent directories, `open_basedir` restrictions, stream-wrapper or NUL paths, symlinks, non-regular
+	 * entries, unreadable files, and malformed markers fail closed as active.
 	 *
 	 * @phpstan-impure
 	 */
@@ -36,14 +37,11 @@ final class WordPressUpgraderSupport {
 		} else {
 			$path = '' !== trim( $maintenance_path ) ? $maintenance_path : '';
 		}
-		if ( ! self::is_local_path( $path ) ) {
-			return true;
-		}
-		clearstatcache( true, $path );
-		if ( ! file_exists( $path ) && ! is_link( $path ) ) {
+		if ( TemporaryArchive::is_absent( $path ) ) {
 			return false;
 		}
-		if ( is_link( $path ) || ! is_file( $path ) ) {
+		$stat = RegularFileStat::read( $path );
+		if ( null === $stat || $stat['size'] > 512 ) {
 			return true;
 		}
 		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded read of local .maintenance timestamp without executing PHP.
@@ -66,7 +64,7 @@ final class WordPressUpgraderSupport {
 	 * shared bulk upgrader are never rolled back or double-restored.
 	 *
 	 * @param array<array-key, mixed>|null $only_backup
-	 * @return bool|null Null when no matching unscheduled backups were moved, true on confirmed restore, false on failure.
+	 * @return bool|null Null when no matching unscheduled backups were moved, true when `restore_temp_backup()` returned `true` and the non-symlink target directory exists (does not prove files moved if Core's backup directory was already missing), false on failure.
 	 * @phpstan-impure
 	 */
 	public static function restore_unscheduled_temp_backups( object $upgrader, ?array $only_backup, string $installed_directory ): ?bool {
@@ -174,11 +172,17 @@ final class WordPressUpgraderSupport {
 	}
 
 	/**
-	 * Detach `Plugin_Upgrader` or `Theme_Upgrader` hooks and restore any pre-existing priority-9 `wp_clean_themes_cache` hook.
+	 * Detach `Plugin_Upgrader` or `Theme_Upgrader` filters and restore any pre-existing priority-9 `wp_clean_themes_cache` hook.
+	 *
+	 * Pass the value captured by `theme_cache_action_arguments()` before running a theme upgrader, or an existing
+	 * priority-9 `wp_clean_themes_cache` registration will be removed. Does not touch `wp_clean_plugins_cache`.
 	 */
 	public static function cleanup_upgrader_hooks( object $upgrader, ?int $theme_cache_args = null ): void {
 		if ( self::is_instance_of_class( $upgrader, 'Plugin_Upgrader' ) ) {
+			self::remove_upgrader_filter( 'upgrader_pre_install', $upgrader, 'deactivate_plugin_before_upgrade' );
+			self::remove_upgrader_filter( 'upgrader_pre_install', $upgrader, 'active_before' );
 			self::remove_upgrader_filter( 'upgrader_clear_destination', $upgrader, 'delete_old_plugin' );
+			self::remove_upgrader_filter( 'upgrader_post_install', $upgrader, 'active_after' );
 			self::remove_upgrader_filter( 'upgrader_source_selection', $upgrader, 'check_package' );
 			return;
 		}

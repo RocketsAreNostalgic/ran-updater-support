@@ -6,10 +6,12 @@ namespace RAN\UpdaterSupport\V1\Tests\Fixtures;
 
 use RuntimeException;
 
-/** Minimal WP_Upgrader temp-backup test double for WordPressUpgraderSupport tests. */
-class FakeTempBackupUpgrader {
+require_once __DIR__ . '/FakePrivateBaseUpgrader.php';
 
-	public bool $restore_value = true;
+/** Subclass fixture exercising parent-class private property reflection for WordPressUpgraderSupport tests. */
+class FakeTempBackupUpgrader extends FakePrivateBaseUpgrader {
+
+	public mixed $restore_value = true;
 
 	public bool $throw_restore = false;
 
@@ -21,17 +23,8 @@ class FakeTempBackupUpgrader {
 	/** @var list<array<int, mixed>> */
 	public array $seen_deletes = array();
 
-	/**
-	 * @param list<array<string, string>> $temp_backups
-	 * @param list<array<string, string>> $temp_restores
-	 */
-	public function __construct(
-		protected array $temp_backups,
-		protected array $temp_restores
-	) {}
-
-	public function restore_temp_backup(): bool {
-		$this->seen_restores[] = $this->temp_restores;
+	public function restore_temp_backup(): mixed {
+		$this->seen_restores[] = $this->read_temp_restores();
 		if ( $this->throw_restore ) {
 			throw new RuntimeException( 'restore boom' );
 		}
@@ -39,20 +32,10 @@ class FakeTempBackupUpgrader {
 	}
 
 	public function delete_temp_backup(): bool {
-		$this->seen_deletes[] = $this->temp_backups;
+		$this->seen_deletes[] = $this->read_temp_backups();
 		if ( $this->throw_delete ) {
 			throw new RuntimeException( 'delete boom' );
 		}
 		return true;
-	}
-
-	/** @return list<array<string, string>> */
-	public function read_temp_backups(): array {
-		return $this->temp_backups;
-	}
-
-	/** @return list<array<string, string>> */
-	public function read_temp_restores(): array {
-		return $this->temp_restores;
 	}
 }

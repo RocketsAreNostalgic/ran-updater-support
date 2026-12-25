@@ -15,7 +15,7 @@ RAN Updater Support is a small PHP library of shared safety checks. [Booster](ht
 | Check that a ZIP is safe to unpack, and clean up the temporary copy | [Archives](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/archives.md) |
 | Check the names of plugin and theme folders, and tell whether two names could be the same folder | [Package folders](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/package-folders.md) |
 | Decide whether an error message is safe to show or log, or might contain a secret | [Failure text](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/failure-text.md) |
-| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, coordinate WordPress updater locks, check direct filesystem access, handle `WP_Upgrader` lifecycle helpers, and other small jobs | [Helpers](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/helpers.md) |
+| Read plugin and theme headers, compare PHP and WordPress versions, check HTTPS origins and redirects, coordinate WordPress updater locks, check direct filesystem access, clean up after a WordPress plugin or theme upgrade, and other small jobs | [Helpers](https://github.com/RocketsAreNostalgic/ran-updater-support/blob/main/docs/helpers.md) |
 
 When a check refuses something, it gives a short fixed reason or just says no. It never repeats the file name, path, or text it was given.
 
