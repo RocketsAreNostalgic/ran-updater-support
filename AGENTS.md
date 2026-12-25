@@ -59,6 +59,19 @@ actually claims one.
   For ordinary iterative or agent-developed PRs, prefer squash so the reviewed PR lands as one meaningful default-branch commit. Use a merge commit only when the PR's internal commit sequence is deliberately meaningful and worth preserving. Rebase merge is not part of the normal RAN workflow. Release Please version PRs follow the repository's approved merge policy; publication no longer depends on a special two-parent merge geometry.
 - Keep credentials, local logs, vendor files and internal planning out of commits.
 
+## Pre-implementation LoC budget gate
+
+Before coding any PR projected to exceed **`+100` net production NCLOC** (or **`+400` net test
+NCLOC**), **any `perf` change exceeding `+50` net production NCLOC**, or **any work that would
+exceed an already-approved feature budget**, stop and obtain explicit maintainer sign-off with
+receipts: exact projected prod/test NCLOC delta, why simplifying existing code cannot solve it,
+and — for `perf` — a measured before/after benchmark on a representative production setup (e.g.
+warm OPcache, not cold-only micro-cases) proving the gain justifies the complexity. Lightweight
+spikes and prototypes used to size the change or gather these receipts are allowed before
+sign-off; do not open the implementation PR from them until it is given. Once a feature's
+projected budget is approved, proceed without re-gating unless implementation exceeds it. Adding
+`0` new concrete types never exempts net growth poured into existing files.
+
 ## Blacksmith AI prohibition
 
 Blacksmith is approved only as GitHub Actions runner infrastructure where a
