@@ -200,7 +200,7 @@ $collision = ArchiveSafety::collision_failure(
 
 ### Unicode collision keys
 
-`ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` (called internally by `collision_failure()` and `ZipArchiveInspector::scan_inventory()`) folds paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable—including when `ext-intl` is absent and a path contains or folds into combining marks.
+`ArchiveSafety::collision_key( string $path, ?string &$reason = null ): ?string` (called internally by `collision_failure()` and `ZipArchiveInspector::scan_inventory()`) folds paths to a case- and canonical-normalization-insensitive key. ASCII paths take a fast `strtolower()` path; non-ASCII paths normalize with `\Normalizer` (`FORM_D` → `MB_CASE_FOLD` → `FORM_C`) and fail closed with a fixed code from `ArchiveSafety::COLLISION_KEY_FAILURES` (`utf8_normalization_failed`, `utf8_intl_unavailable`, `utf8_mbstring_unavailable`) when safe folding is unavailable—including when `ext-intl` is absent and a path contains or folds into combining marks or codepoints unassigned in the host's PCRE Unicode table.
 
 ## Inspecting a local ZIP file with `ZipArchiveInspector`
 

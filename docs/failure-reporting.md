@@ -52,8 +52,8 @@ Use a fixed lowercase `snake_case` word, and add it to the right list. Never bui
 from outside text.
 
 Don't add values to `collision_failure()` or `entry_type_reason()` without checking downstream
-updaters. Other code compares their results against the exact closed vocabularies (`COLLISION_FAILURES`
-and `ENTRY_TYPE_REASONS`), and `tests/contract.php` locks both sets.
+updaters. Other code compares their results against the exact closed vocabularies (`COLLISION_FAILURES`,
+`COLLISION_KEY_FAILURES`, and `ENTRY_TYPE_REASONS`), and `tests/contract.php` locks those sets.
 
 Adding a value to any other list can still affect an updater that turns each code into its
 own message. Check both updaters, and say so in the pull request.

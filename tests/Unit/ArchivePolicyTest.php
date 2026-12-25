@@ -324,9 +324,35 @@ final class ArchivePolicyTest extends TestCase {
 			$re_reason = null;
 			self::assertSame( $dotted_key, ArchiveSafety::collision_key( $dotted_key, $re_reason ) );
 			self::assertNull( $re_reason );
-		} elseif ( ! class_exists( \Normalizer::class ) ) {
+		} elseif ( ! class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
 			self::assertNull( $dotted_key );
 			self::assertSame( 'utf8_intl_unavailable', $dotted_reason );
+		} elseif ( ! function_exists( 'mb_convert_case' ) ) {
+			self::assertNull( $dotted_key );
+			self::assertSame( 'utf8_mbstring_unavailable', $dotted_reason );
+		}
+
+		// Codepoints unassigned in the host's PCRE Unicode table fail closed without \Normalizer,
+		// while ordinary assigned UTF-8 paths continue to fold normally.
+		$unassigned_reason = null;
+		$unassigned_key    = ArchiveSafety::collision_key( "plugin/\u{0378}.php", $unassigned_reason );
+		if ( class_exists( \Normalizer::class ) && function_exists( 'mb_convert_case' ) ) {
+			self::assertIsString( $unassigned_key );
+			self::assertNull( $unassigned_reason );
+			$re_unassigned_reason = null;
+			self::assertSame( $unassigned_key, ArchiveSafety::collision_key( $unassigned_key, $re_unassigned_reason ) );
+			self::assertNull( $re_unassigned_reason );
+		} elseif ( ! class_exists( \Normalizer::class ) ) {
+			self::assertNull( $unassigned_key );
+			self::assertSame( 'utf8_intl_unavailable', $unassigned_reason );
+			if ( function_exists( 'mb_convert_case' ) ) {
+				$assigned_reason = null;
+				self::assertSame( "plugin/\u{00FC}ber.php", ArchiveSafety::collision_key( "plugin/\u{00DC}ber.php", $assigned_reason ) );
+				self::assertNull( $assigned_reason );
+			}
+		} else {
+			self::assertNull( $unassigned_key );
+			self::assertSame( 'utf8_mbstring_unavailable', $unassigned_reason );
 		}
 	}
 
@@ -371,6 +397,17 @@ final class ArchivePolicyTest extends TestCase {
 		} elseif ( ! class_exists( \Normalizer::class ) ) {
 			self::assertSame( 'utf8_intl_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfd ) ) );
 			self::assertSame( 'utf8_intl_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfc, $cafe_nfd ) ) );
+			self::assertSame(
+				'utf8_intl_unavailable',
+				ArchiveSafety::collision_failure(
+					array(
+						array(
+							'path'      => "plugin/\u{0378}.php",
+							'directory' => false,
+						),
+					)
+				)
+			);
 		} else {
 			self::assertSame( 'utf8_mbstring_unavailable', ArchiveSafety::collision_failure( array( $cafe_nfc, $cafe_nfd ) ) );
 		}
