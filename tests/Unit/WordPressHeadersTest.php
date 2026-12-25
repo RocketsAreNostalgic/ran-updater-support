@@ -271,6 +271,30 @@ final class WordPressHeadersTest extends TestCase {
 		self::assertNull( WordPressHeaders::first_duplicate( $outside, $labels ) );
 	}
 
+	public function test_parse_preserves_open_line_form_feeds_and_strips_before_delimiters(): void {
+		$labels = array(
+			'Version' => 'Version',
+			'Name'    => 'Plugin Name',
+		);
+		$source = "<?php\n"
+			. "/*\n"
+			. " * Plugin Name: \t\v\fDemo Plugin\f \t\v\n"
+			. " * Version: 1.2.0\x0c\n"
+			. " */\n"
+			. "/* Version: 2.0.0\x0c */\n"
+			. "/* Version: 2.1.0 \x0c ?>\n"
+			. "/* Version: 2.2.0\x0c\v */\n"
+			. "/* Version: \x0c2.3.0\x0c */\n";
+
+		self::assertSame(
+			array(
+				'Version' => array( "1.2.0\x0c", '2.0.0', '2.1.0', "2.2.0\x0c", "\x0c2.3.0" ),
+				'Name'    => array( "\fDemo Plugin\f" ),
+			),
+			WordPressHeaders::parse( $source, $labels )
+		);
+	}
+
 	private function remove_fixtures( string ...$fixtures ): void {
 		foreach ( $fixtures as $fixture ) {
 			if ( is_link( $fixture ) || file_exists( $fixture ) ) {

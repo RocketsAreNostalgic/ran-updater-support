@@ -1129,6 +1129,154 @@ final class TemporaryArchiveTest extends TestCase {
 		}
 	}
 
+	public function test_read_stat_and_is_absent_handle_local_paths_errors_and_parent_visibility(): void {
+		$dir = sys_get_temp_dir() . '/ran-archive-probe-' . bin2hex( random_bytes( 6 ) );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for stat/absence tests.
+		self::assertTrue( mkdir( $dir, 0700, true ) );
+		$file    = $dir . '/archive.zip';
+		$missing = $dir . '/absent.zip';
+		$symlink = $dir . '/link.zip';
+		$dangled = $dir . '/dangling.zip';
+		$locked  = $dir . '/unsearchable';
+		$child   = $locked . '/missing.zip';
+		try {
+			self::write( $file, 'probe-payload' );
+			$stat = TemporaryArchive::read_stat( $file );
+			self::assertIsArray( $stat );
+			self::assertSame( RegularFileStat::read( $file ), $stat );
+			self::assertFalse( TemporaryArchive::is_absent( $file ) );
+			self::assertFalse( TemporaryArchive::is_absent( $file . '/' ) );
+			self::assertFalse( TemporaryArchive::is_absent( $file . '\\' ) );
+
+			self::assertNull( TemporaryArchive::read_stat( $missing ) );
+			self::assertTrue( TemporaryArchive::is_absent( $missing ) );
+			self::assertFalse( TemporaryArchive::is_absent( $dir . '/no-such-parent/absent.zip' ) );
+			self::assertNull( TemporaryArchive::read_stat( $dir ) );
+			self::assertFalse( TemporaryArchive::is_absent( $dir ) );
+
+			if ( function_exists( 'symlink' ) && @symlink( $file, $symlink ) && @symlink( $missing, $dangled ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+				self::assertNull( TemporaryArchive::read_stat( $symlink ) );
+				self::assertFalse( TemporaryArchive::is_absent( $symlink ) );
+				self::assertNull( TemporaryArchive::read_stat( $dangled ) );
+				self::assertFalse( TemporaryArchive::is_absent( $dangled ) );
+			}
+
+			foreach ( array( '', '   ', $missing . "\0", 'file://' . $missing, 'https://example.org/a.zip', 'data:text/plain,abc' ) as $non_local ) {
+				self::assertNull( TemporaryArchive::read_stat( $non_local ) );
+				self::assertFalse( TemporaryArchive::is_absent( $non_local ) );
+			}
+
+			// Custom warning-to-exception error handler must never escape read_stat() or is_absent().
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Verify scoped warning suppression against a throwing host handler.
+			set_error_handler(
+				static function ( int $severity, string $message ): never {
+					throw new RuntimeException( $message, $severity );
+				}
+			);
+			try {
+				self::assertNull( TemporaryArchive::read_stat( $missing ) );
+				self::assertTrue( TemporaryArchive::is_absent( $missing ) );
+			} finally {
+				restore_error_handler();
+			}
+
+			if ( 'Windows' !== PHP_OS_FAMILY ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir, WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify unsearchable parent directory fails closed.
+				if ( mkdir( $locked, 0700 ) && chmod( $locked, 0000 ) && ! is_executable( $locked ) ) {
+					self::assertFalse( TemporaryArchive::is_absent( $child ) );
+				}
+				// An executable regular file as the parent must not satisfy the parent-directory check.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mark fixture file executable to test is_dir($parent) guard.
+				if ( chmod( $file, 0700 ) && is_executable( $file ) ) {
+					self::assertFalse( TemporaryArchive::is_absent( $file . '/child.zip' ) );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore regular file permissions.
+					chmod( $file, 0600 );
+				}
+			}
+
+			// Under open_basedir, symlinks pointing outside the allowed tree must fail closed (not report absent), while truly missing files inside the allowed tree still report absent.
+			$outside = sys_get_temp_dir() . '/ran-archive-outside-' . bin2hex( random_bytes( 6 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated outside directory for open_basedir symlink probe.
+			if ( mkdir( $outside, 0700, true ) ) {
+				$outside_target  = $outside . '/secret.txt';
+				$outside_missing = $outside . '/missing.txt';
+				$live_out_link   = $dir . '/live-out-link';
+				$dang_out_link   = $dir . '/dang-out-link';
+				try {
+					self::write( $outside_target, 'outside' );
+					if ( function_exists( 'symlink' ) && @symlink( $outside_target, $live_out_link ) && @symlink( $outside_missing, $dang_out_link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+						$allowed_basedir = ( realpath( $dir ) ?: $dir ) . PATH_SEPARATOR . dirname( __DIR__, 2 ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Fallback when realpath fails on virtual paths.
+						$probe_script    = dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php';
+						$cmd             = sprintf(
+							'%s -d %s %s %s %s %s %s',
+							escapeshellarg( PHP_BINARY ),
+							escapeshellarg( 'open_basedir=' . $allowed_basedir ),
+							escapeshellarg( $probe_script ),
+							escapeshellarg( $live_out_link ),
+							escapeshellarg( $dang_out_link ),
+							escapeshellarg( $outside_missing ),
+							escapeshellarg( $missing )
+						);
+						$lines           = array();
+						$exit_code       = 0;
+						// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run maintained open_basedir probe fixture in isolated subprocess.
+						exec( $cmd, $lines, $exit_code );
+						self::assertSame( 0, $exit_code, implode( "\n", $lines ) );
+						$decoded = json_decode( implode( "\n", $lines ), true, 16, JSON_THROW_ON_ERROR );
+						self::assertIsArray( $decoded );
+						$expected_probe = array(
+							$live_out_link   => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$dang_out_link   => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$outside_missing => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$missing         => array(
+								'read_stat' => null,
+								'is_absent' => true,
+							),
+						);
+						self::assertSame( $expected_probe, $decoded );
+					}
+				} finally {
+					foreach ( array( $live_out_link, $dang_out_link, $outside_target ) as $entry ) {
+						if ( is_link( $entry ) || is_file( $entry ) ) {
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated open_basedir probe entries.
+							unlink( $entry );
+						}
+					}
+					if ( is_dir( $outside ) ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated outside fixture directory.
+						rmdir( $outside );
+					}
+				}
+			}
+		} finally {
+			if ( is_dir( $locked ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing temp fixture directory.
+				chmod( $locked, 0700 );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temp fixture directory.
+				rmdir( $locked );
+			}
+			foreach ( array( $symlink, $dangled, $file ) as $entry ) {
+				if ( is_link( $entry ) || is_file( $entry ) ) {
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temp fixture entries.
+					unlink( $entry );
+				}
+			}
+			if ( is_dir( $dir ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temp fixture directory.
+				rmdir( $dir );
+			}
+		}
+	}
+
 	private static function allocate(): string {
 		$path = tempnam( sys_get_temp_dir(), 'ran-archive-' );
 		self::assertIsString( $path );
