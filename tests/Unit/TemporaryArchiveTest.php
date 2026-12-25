@@ -1185,6 +1185,77 @@ final class TemporaryArchiveTest extends TestCase {
 				if ( mkdir( $locked, 0700 ) && chmod( $locked, 0000 ) && ! is_executable( $locked ) ) {
 					self::assertFalse( TemporaryArchive::is_absent( $child ) );
 				}
+				// An executable regular file as the parent must not satisfy the parent-directory check.
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Mark fixture file executable to test is_dir($parent) guard.
+				if ( chmod( $file, 0700 ) && is_executable( $file ) ) {
+					self::assertFalse( TemporaryArchive::is_absent( $file . '/child.zip' ) );
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore regular file permissions.
+					chmod( $file, 0600 );
+				}
+			}
+
+			// Under open_basedir, symlinks pointing outside the allowed tree must fail closed (not report absent), while truly missing files inside the allowed tree still report absent.
+			$outside = sys_get_temp_dir() . '/ran-archive-outside-' . bin2hex( random_bytes( 6 ) );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated outside directory for open_basedir symlink probe.
+			if ( mkdir( $outside, 0700, true ) ) {
+				$outside_target  = $outside . '/secret.txt';
+				$outside_missing = $outside . '/missing.txt';
+				$live_out_link   = $dir . '/live-out-link';
+				$dang_out_link   = $dir . '/dang-out-link';
+				try {
+					self::write( $outside_target, 'outside' );
+					if ( function_exists( 'symlink' ) && @symlink( $outside_target, $live_out_link ) && @symlink( $outside_missing, $dang_out_link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+						$allowed_basedir = ( realpath( $dir ) ?: $dir ) . PATH_SEPARATOR . dirname( __DIR__, 2 ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Fallback when realpath fails on virtual paths.
+						$probe_script    = dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php';
+						$cmd             = sprintf(
+							'%s -d %s %s %s %s %s %s',
+							escapeshellarg( PHP_BINARY ),
+							escapeshellarg( 'open_basedir=' . $allowed_basedir ),
+							escapeshellarg( $probe_script ),
+							escapeshellarg( $live_out_link ),
+							escapeshellarg( $dang_out_link ),
+							escapeshellarg( $outside_missing ),
+							escapeshellarg( $missing )
+						);
+						$lines           = array();
+						$exit_code       = 0;
+						// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run maintained open_basedir probe fixture in isolated subprocess.
+						exec( $cmd, $lines, $exit_code );
+						self::assertSame( 0, $exit_code, implode( "\n", $lines ) );
+						$decoded = json_decode( implode( "\n", $lines ), true, 16, JSON_THROW_ON_ERROR );
+						self::assertIsArray( $decoded );
+						$expected_probe = array(
+							$live_out_link   => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$dang_out_link   => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$outside_missing => array(
+								'read_stat' => null,
+								'is_absent' => false,
+							),
+							$missing         => array(
+								'read_stat' => null,
+								'is_absent' => true,
+							),
+						);
+						self::assertSame( $expected_probe, $decoded );
+					}
+				} finally {
+					foreach ( array( $live_out_link, $dang_out_link, $outside_target ) as $entry ) {
+						if ( is_link( $entry ) || is_file( $entry ) ) {
+							// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated open_basedir probe entries.
+							unlink( $entry );
+						}
+					}
+					if ( is_dir( $outside ) ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated outside fixture directory.
+						rmdir( $outside );
+					}
+				}
 			}
 		} finally {
 			if ( is_dir( $locked ) ) {

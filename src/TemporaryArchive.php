@@ -478,7 +478,8 @@ final class TemporaryArchive {
 		if ( ! self::is_local_path( $path ) || str_ends_with( $path, '/' ) || str_ends_with( $path, '\\' ) ) {
 			return false;
 		}
-		return true === self::run_silently(
+		$restricted = false;
+		$absent     = self::run_silently(
 			static function () use ( $path ): bool {
 				clearstatcache( true, $path );
 				$parent = dirname( $path );
@@ -499,8 +500,15 @@ final class TemporaryArchive {
 					}
 				}
 				return true;
+			},
+			static function ( int $severity, string $message ) use ( &$restricted ): void {
+				unset( $severity );
+				if ( str_contains( $message, 'open_basedir' ) ) {
+					$restricted = true;
+				}
 			}
 		);
+		return true === $absent && ! $restricted;
 	}
 
 	/**
@@ -508,12 +516,20 @@ final class TemporaryArchive {
 	 * cannot convert suppressed warnings into uncaught exceptions.
 	 *
 	 * @template T
-	 * @param \Closure(): T $operation
+	 * @param \Closure(): T                    $operation  Operation to execute under scoped warning handling.
+	 * @param (\Closure(int,string):void)|null $on_warning Optional observer receiving suppressed PHP warnings.
 	 * @return T|false
 	 */
-	private static function run_silently( \Closure $operation ): mixed {
+	private static function run_silently( \Closure $operation, ?\Closure $on_warning = null ): mixed {
 		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler -- Scoped warning handler restored in finally.
-		set_error_handler( static fn (): bool => true );
+		set_error_handler(
+			static function ( int $severity, string $message ) use ( $on_warning ): bool {
+				if ( null !== $on_warning ) {
+					$on_warning( $severity, $message );
+				}
+				return true;
+			}
+		);
 		try {
 			return $operation();
 		} catch ( Throwable ) {

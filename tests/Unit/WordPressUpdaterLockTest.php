@@ -608,10 +608,11 @@ final class WordPressUpdaterLockTest extends TestCase {
 		// 2. Multi-network (current_network = 2, main_network = 1): active or malformed core_updater.lock / auto_updater.lock on Network 2 refuses acquisition.
 		$GLOBALS['ran_updater_support_test_lock_state']['current_network'] = 2;
 		foreach ( array(
-			'secondary core held'    => array( WordPressUpdaterLock::CORE_OPTION_NAME, (string) ( $now - 60 ), 'core_lock_held' ),
-			'secondary core invalid' => array( WordPressUpdaterLock::CORE_OPTION_NAME, 'not-a-timestamp', 'core_lock_invalid' ),
-			'secondary auto held'    => array( WordPressUpdaterLock::OPTION_NAME, (string) ( $now - 60 ), 'lock_held' ),
-			'secondary auto invalid' => array( WordPressUpdaterLock::OPTION_NAME, 'corrupt', 'lock_token_invalid' ),
+			'secondary core held'               => array( WordPressUpdaterLock::CORE_OPTION_NAME, (string) ( $now - 60 ), 'core_lock_held' ),
+			'secondary core invalid'            => array( WordPressUpdaterLock::CORE_OPTION_NAME, 'not-a-timestamp', 'core_lock_invalid' ),
+			'secondary auto held'               => array( WordPressUpdaterLock::OPTION_NAME, (string) ( $now - 60 ), 'lock_held' ),
+			'secondary auto held past core ttl' => array( WordPressUpdaterLock::OPTION_NAME, (string) ( $now - 1200 ), 'lock_held' ),
+			'secondary auto invalid'            => array( WordPressUpdaterLock::OPTION_NAME, 'corrupt', 'lock_token_invalid' ),
 		) as $label => $case ) {
 			[ $option_name, $value, $expected ]           = $case;
 			$sec_db                                       = new FakeLockPrefixWpdb( 'wp_7_options', 'wp_' );
@@ -680,6 +681,26 @@ final class WordPressUpdaterLockTest extends TestCase {
 			self::assertSame( 'lock_storage', $this->capture_reason( static fn (): string => $bad_lock->acquire(), true ), $label );
 			self::assertArrayNotHasKey( WordPressUpdaterLock::OPTION_NAME, $bad_db->rows['wp_5_options'] ?? array(), $label );
 		}
+		// 6. Degenerate multi-network mapping where both networks resolve to the same options table must not self-block on post-insert confirmation.
+		$GLOBALS['ran_updater_support_test_lock_state'] = array(
+			'multisite'       => true,
+			'blog_id'         => 5,
+			'cache_blog_id'   => 5,
+			'main_network'    => 1,
+			'current_network' => 2,
+			'main_sites'      => array(
+				1 => 5,
+				2 => 5,
+			),
+			'deleted'         => array(),
+			'events'          => array(),
+		);
+
+		$same_table_db    = new FakeLockPrefixWpdb( 'wp_5_options', 'wp_' );
+		$same_table_lock  = new WordPressUpdaterLock( $same_table_db, static fn (): int => $now );
+		$same_table_token = $same_table_lock->acquire();
+		self::assertSame( $same_table_token, $same_table_db->rows['wp_5_options'][ WordPressUpdaterLock::OPTION_NAME ] ?? null );
+		self::assertTrue( $same_table_lock->release( $same_table_token ) );
 	}
 
 	#[RunInSeparateProcess]

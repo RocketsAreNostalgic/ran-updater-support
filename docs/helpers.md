@@ -47,7 +47,7 @@ $headers = WordPressHeaders::parse(
 ### Rules and limits
 
 - Pass `$labels` as `[result_key => on_disk_label]` (matched case-insensitively).
-- Scans only the first `MAX_BYTES` (8,192 bytes). Handles `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` or `<?/**` openings. Matches WordPress Core's `get_file_data()` by not stripping a leading UTF-8 BOM, and trims only ASCII spaces, tabs, and vertical tabs (`" \t\v"`) from header values so form feed (`\f` / `\x0C`) and NUL bytes remain visible to callers (aligned with WordPress Core's `_cleanup_header_comment()` `trim()` behavior for `\f`).
+- Scans only the first `MAX_BYTES` (8,192 bytes). Handles `CR` and `CRLF` line endings, WordPress comment prefixes and closing `*/` or `?>` tags, and compact `<?php/**` or `<?/**` openings. Matches WordPress Core's `get_file_data()` by not stripping a leading UTF-8 BOM. Strips ASCII spaces, tabs, and form feeds before same-line `*/` or `?>` delimiters, and trims only spaces, tabs, and vertical tabs (`" \t\v"`) around the value so leading or open-line form feeds (`\f` / `\x0C`) and NUL bytes stay visible to callers (matching WordPress Core through PHP 8.5; PHP 8.6 adds `\f` to default `trim()`, where `parse()` stays stricter).
 - Absent labels are omitted from the returned array. Empty header values yield `['']`, `'0'` is kept, and duplicate occurrences stay in file order.
 - All three methods throw `RuntimeException` if the underlying PCRE scan fails, rather than returning partial or empty results.
 - `read()` checks `RegularFileStat::read()` first (rejecting symlinks, directories, and stream wrappers) and reads up to 8 KiB from one local read-only handle.
@@ -194,7 +194,7 @@ try {
 }
 ```
 
-**What the lock doesn't stop.** It keeps out WordPress's automatic updates and other code that uses `auto_updater.lock`. It doesn't stop someone updating a plugin or theme by hand, or a WordPress Core upgrade that starts after you have the lock. On multisite, it checks `core_updater.lock` in the main network's main site options table, and when running on a secondary network (`get_current_network_id() !== get_main_network_id()`), it also checks `core_updater.lock` and `auto_updater.lock` in the current network's main site options table; a Core upgrade started from a non-main subsite or from a third network still writes its lock to that site's options table instead. The lock expires after an hour, so call `verify()` before you change files in a long job.
+**What the lock doesn't stop.** It keeps out WordPress's automatic updates and other code that uses `auto_updater.lock`. It doesn't stop someone updating a plugin or theme by hand, or a WordPress Core upgrade that starts after you have the lock. On multisite, it checks `core_updater.lock` in the main network's main site options table, and when running on a secondary network (`get_current_network_id() !== get_main_network_id()`), it also checks `core_updater.lock` (plus `auto_updater.lock` defensively against other updaters writing there) in that current network's main site options table. It doesn't see a Core upgrade started from any other network, or from a subsite that isn't its network's main site, because WordPress writes the lock to that site's options table instead. The lock expires after an hour, so call `verify()` before you change files in a long job.
 
 Construct with `new WordPressUpdaterLock( ?object $wpdb = null, ?callable $clock = null )` to inject a custom `wpdb`-compatible handle or Unix timestamp clock; both default to `$GLOBALS['wpdb']` and `time()`. On single-site installs, the class preserves `$wpdb->options`; on multisite, it uses the main network's main site options table and refuses if it can't find it.
 
@@ -214,9 +214,9 @@ Errors throw `WordPressUpdaterLockException` with a fixed message and a closed `
 | Reason | Meaning and what to do |
 | --- | --- |
 | `lock_held` | `auto_updater.lock` is in use. Try again later. |
-| `lock_token_invalid` | `auto_updater.lock` holds a value this class can't read. It's never removed automatically, so waiting won't help. After checking that no update is running, delete the bad option. |
+| `lock_token_invalid` | `auto_updater.lock` holds a value this class can't read. It's never removed automatically, so waiting won't help. After checking that no update is running, delete the bad option. On a multi-network install, check the options tables of both the main network's main site and the current network's main site. |
 | `core_lock_held` | `core_updater.lock` is in use (less than 15 minutes old), indicating a WordPress Core upgrade is running. Try again later; this class never deletes `core_updater.lock`. |
-| `core_lock_invalid` | `core_updater.lock` holds a value this class can't read. This class never deletes `core_updater.lock`; after checking that no WordPress Core upgrade is running, delete the bad option. |
+| `core_lock_invalid` | `core_updater.lock` holds a value this class can't read. This class never deletes `core_updater.lock`; after checking that no WordPress Core upgrade is running, delete the bad option. On a multi-network install, check the options tables of both the main network's main site and the current network's main site. |
 | `lock_stale_release_failed` / `lock_stale_reinsert_failed` | An expired lock couldn't be replaced. Try again. |
 | `lock_storage` | The database or cache failed, so the lock may or may not have been written or removed (`is_ambiguous()` is `true`). Don't start the update. If a row was left behind, it expires after an hour. |
 
