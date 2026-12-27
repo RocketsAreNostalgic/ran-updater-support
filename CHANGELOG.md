@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0-beta.23](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.22...v1.0.0-beta.23) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* **http:** retire HttpTransferPolicy and align policy ([#143](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/143))
+
+### Code Refactoring
+
+* **http:** retire HttpTransferPolicy and align policy ([#143](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/143)) ([f4c9bd3](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/f4c9bd3ff8109ff49a6d87e5f46a09c2bd8cabc8))
+
 ## [1.0.0-beta.22](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.21...v1.0.0-beta.22) (2026-12-25)
 
 
