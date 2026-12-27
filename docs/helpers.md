@@ -4,7 +4,7 @@
 
 ---
 
-This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, HTTP transfer policy, WordPress updater locking, direct filesystem checks, and `WP_Upgrader` lifecycle support.
+This page is for developers using the library's standalone helpers for WordPress plugin and theme headers, PHP and WordPress runtime versions, plugin file identifiers, local file metadata, version-control working copies, WordPress updater locking, direct filesystem checks, and `WP_Upgrader` lifecycle support.
 
 Every class here lives under `RAN\UpdaterSupport\V1` and makes no network requests. Except for `WordPressUpdaterLock`, `WordPressDirectFilesystem`, and `WordPressUpgraderSupport`, which coordinate with WordPress's database, object cache, hooks, or filesystem globals when called, every helper is stateless and runs without WordPress.
 
@@ -15,7 +15,6 @@ Every class here lives under `RAN\UpdaterSupport\V1` and makes no network reques
 | Check a relative WordPress plugin file identifier | [PluginFileIdentifier](#pluginfileidentifier) |
 | Read fresh native `lstat()` metadata for a local regular file | [RegularFileStat](#regularfilestat) |
 | Check whether a target folder is a symlink, a version-control working copy, or inside one | [TargetWorkingCopy](#targetworkingcopy) |
-| Validate HTTPS origins, strip auth headers, resolve redirects, and parse retry delays | [HttpTransferPolicy](#httptransferpolicy) |
 | Take WordPress's update lock, and refuse while a WordPress Core upgrade is running | [WordPressUpdaterLock](#wordpressupdaterlock) |
 | Confirm WordPress is configured for the direct filesystem method | [WordPressDirectFilesystem](#wordpressdirectfilesystem) |
 | Inspect `.maintenance`, recover `WP_Upgrader` temp backups, clean upgrader hooks, and unwind removable output buffers | [WordPressUpgraderSupport](#wordpressupgradersupport) |
@@ -146,38 +145,6 @@ $refusal = TargetWorkingCopy::target_refusal(
 | `target_refusal()` | `TargetWorkingCopy::target_refusal( string $folder, bool $allow_parent_vcs_checkout = false, array $extra_ancestor_roots = array() ): ?string` | Evaluates symlink, direct working-copy, and ancestor checks in order. Returns `'target_symlink'` or `'target_working_copy'` even when `$allow_parent_vcs_checkout` is `true`, returns `'parent_vcs_checkout'` only when `$allow_parent_vcs_checkout` is `false`, and returns `null` when none of these guards refuse the path. |
 
 All four methods return `false` (or `null` for `target_refusal()`) before touching the filesystem for empty paths, paths with NUL bytes, or stream-wrapper URIs (`scheme://` or case-insensitive `data:`).
-
-## HttpTransferPolicy
-
-Pure-PHP policy helpers for HTTPS origin allowlisting, credential-header stripping, fail-closed redirect resolution, and bounded retry/rate-limit delay parsing.
-
-```php
-use RAN\UpdaterSupport\V1\HttpTransferPolicy;
-
-$origin   = HttpTransferPolicy::normalize_origin( 'https://API.GitHub.COM:443' ); // 'https://api.github.com'
-$headers  = HttpTransferPolicy::strip_auth_headers( array( 'Authorization' => 'Bearer ...', 'Accept' => 'application/json' ) );
-$redirect = HttpTransferPolicy::resolve_redirect(
-	'https://api.github.com/repos/acme/plugin/zipball/v1',
-	'https://codeload.github.com/acme/plugin/legacy.zip/refs/tags/v1',
-	array( 'https://api.github.com', 'https://codeload.github.com' ),
-	array( 'https://api.github.com' )
-);
-// ['url' => 'https://codeload.github.com/acme/plugin/legacy.zip/refs/tags/v1', 'origin' => 'https://codeload.github.com', 'strip_auth' => true]
-$wait = HttpTransferPolicy::parse_retry_after( '120', 1700000000, 300 ); // 120
-```
-
-| Method | Signature | Contract |
-| --- | --- | --- |
-| `normalize_origin()` | `HttpTransferPolicy::normalize_origin( string $value, bool $allow_path = false, bool $allow_ip_hosts = false ): ?string` | Normalizes an HTTPS origin (`https://host[:port]`, omitting `:443`). Rejects non-HTTPS, userinfo (including bare `@`), fragments (`#`), backslashes, control/non-ASCII bytes, URLs over `4,096` bytes (`MAX_URL_BYTES`), invalid/empty ports, and (when `$allow_path` is `false`) any path (including a trailing slash) or query string. IP literals are rejected unless `$allow_ip_hosts` is `true`. Single-label hosts such as `localhost` are always rejected. |
-| `normalize_allowed_origins()` | `HttpTransferPolicy::normalize_allowed_origins( array $origins, bool $allow_ip_hosts = false ): ?array` | Normalizes a non-empty list of strict HTTPS origins (no paths or trailing slashes), failing closed (`null`) if empty or if any single entry is invalid. |
-| `origin_allowed()` | `HttpTransferPolicy::origin_allowed( string $url, array $allowed_origins, bool $allow_ip_hosts = false ): bool` | Returns `true` only when `$url` is at most `MAX_URL_BYTES` (`4,096` bytes) and has a valid HTTPS origin present in the non-empty allowlist. |
-| `strip_auth_headers()` | `HttpTransferPolicy::strip_auth_headers( array $headers, array $extra_names = array() ): array` | Case-insensitively strips `Authorization`, `Private-Token`, `Job-Token`, `Deploy-Token`, `Proxy-Authorization`, `Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-GitLab-Token` (`SENSITIVE_HEADERS`), and any additional custom or vendor-specific credential header names passed via `$extra_names` (such as `X-Custom-Token`). Drops any header whose name is not a valid RFC 7230 token or whose value is not a control-byte-free string or non-empty list of control-byte-free strings. |
-| `is_redirect_status()` | `HttpTransferPolicy::is_redirect_status( int $status ): bool` | Matches `301`, `302`, `303`, `307`, and `308`. |
-| `resolve_redirect()` | `HttpTransferPolicy::resolve_redirect( string $current_url, string $location, array $allowed_redirect_origins, array $credential_origins = array(), bool $credentials_already_stripped = false, bool $allow_ip_hosts = false ): ?array` | Resolves absolute, protocol-relative, origin-relative, query-only, and relative `Location` values per RFC 3986 (including dot-segment normalization on all forms) against the non-empty redirect allowlist, while strictly rejecting empty `Location` values, `#` fragments, and URLs over `MAX_URL_BYTES` (`4,096` bytes). Returns `['url', 'origin', 'strip_auth']` or `null`. Auth stripping is monotonic: `strip_auth` is `true` once stripped, when `$credential_origins` is empty or contains any invalid entry (even on same-origin hops), or when either the current or target origin is outside `$credential_origins`. |
-| `parse_retry_after()` | `HttpTransferPolicy::parse_retry_after( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative integer delta-seconds or exact RFC 7231 IMF-fixdate HTTP-dates, clamped to `[0, $max_seconds]`. |
-| `parse_rate_limit_reset()` | `HttpTransferPolicy::parse_rate_limit_reset( ?string $value, ?int $now = null, int $max_seconds = 86400 ): ?int` | Parses non-negative Unix epoch timestamps into a delay clamped to `[0, $max_seconds]`. |
-
-All URL, redirect location, and header parameters are annotated with `#[\SensitiveParameter]`. Callers remain responsible for transport execution, DNS/SSRF network enforcement, redirect hop-count limits, and response-size caps.
 
 ## WordPressUpdaterLock
 

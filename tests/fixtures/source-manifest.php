@@ -24,10 +24,6 @@ return array(
 			'sha256' => 'd4b2e1d0e1a65398aa3272e57eb0ccc74bb4c698976172f3cc8d4732a2c74547',
 			'bytes'  => 17392,
 		),
-		'HttpTransferPolicy.php'             => array(
-			'sha256' => '5b786e2999b2694b2a92bd6d2e8bc17af8cab8fd8a23f593e460d07a1b6ba935',
-			'bytes'  => 13807,
-		),
 		'InvalidRepositoryPathException.php' => array(
 			'sha256' => '6b241038b352910ee9420bc052b7e8ddc9a4f2b0062532ff3b89aeb657629d96',
 			'bytes'  => 1385,
