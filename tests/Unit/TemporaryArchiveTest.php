@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for TemporaryArchive custody, verification, atomic copy, and cleanup invariants.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,7 +12,6 @@ namespace RAN\UpdaterSupport\V1\Tests;
 use Closure;
 use ErrorException;
 use InvalidArgumentException;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -15,8 +19,12 @@ use RAN\UpdaterSupport\V1\FailureText;
 use RAN\UpdaterSupport\V1\RegularFileStat;
 use RAN\UpdaterSupport\V1\TemporaryArchive;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RuntimeException;
 
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
+
+/** Verifies TemporaryArchive allocation, hashing, custody checks, and cleanup guarantees. */
 final class TemporaryArchiveTest extends TestCase {
 
 	// Observations and overrides for isolated native I/O probes.
@@ -65,7 +73,7 @@ final class TemporaryArchiveTest extends TestCase {
 	}
 
 	public function test_verified_archive_is_available_only_during_use(): void {
-		$path     = self::allocate();
+		$path     = TempFixtureHelper::create_file( 'ran-archive-' );
 		$hash     = hash( 'sha256', 'archive data' );
 		$resolved = realpath( $path );
 		self::assertIsString( $resolved );
@@ -75,7 +83,7 @@ final class TemporaryArchiveTest extends TestCase {
 				static function ( string $destination, int $limit ) use ( $resolved ): void {
 					self::assertSame( $resolved, $destination );
 					self::assertSame( 20, $limit );
-					self::write( $destination, 'archive data' );
+					TempFixtureHelper::write_file( $destination, 'archive data' );
 				},
 				static function ( string $archive, string $digest, int $size ) use ( $resolved, $hash ): int {
 					self::assertSame( $resolved, $archive );
@@ -90,15 +98,15 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertSame( 12, $value );
 			self::assertFileDoesNotExist( $path );
 		} finally {
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
 	public function test_allocation_failures_throw_typed_reason(): void {
-		$non_empty = self::allocate();
+		$non_empty = TempFixtureHelper::create_file( 'ran-archive-' );
 		$link      = $non_empty . '-link';
 		try {
-			self::write( $non_empty, 'preexisting' );
+			TempFixtureHelper::write_file( $non_empty, 'preexisting' );
 			self::assertTrue( symlink( $non_empty, $link ) );
 
 			$allocators = array(
@@ -125,11 +133,7 @@ final class TemporaryArchiveTest extends TestCase {
 				}
 			}
 		} finally {
-			if ( is_link( $link ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the symlink fixture created by this test.
-				unlink( $link );
-			}
-			self::remove( $non_empty );
+			TempFixtureHelper::remove_path( $link, $non_empty );
 		}
 	}
 
@@ -141,12 +145,12 @@ final class TemporaryArchiveTest extends TestCase {
 			'empty write'     => array( '', 20, null, null, 'archive_empty' ),
 		);
 		foreach ( $cases as $label => [ $contents, $limit, $size, $digest, $reason ] ) {
-			$path = self::allocate();
+			$path = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
 				TemporaryArchive::with_archive(
 					static fn (): string => $path,
 					static function ( string $destination ) use ( $contents ): void {
-						self::write( $destination, $contents );
+						TempFixtureHelper::write_file( $destination, $contents );
 					},
 					static fn (): string => 'handed off',
 					$limit,
@@ -158,18 +162,18 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertSame( $reason, $failure->reason(), $label );
 				self::assertFileDoesNotExist( $path, $label );
 			} finally {
-				self::remove( $path );
+				TempFixtureHelper::remove_path( $path );
 			}
 		}
 	}
 
 	public function test_identity_change_during_acquisition_throws_typed_reason(): void {
-		$path = self::allocate();
+		$path = TempFixtureHelper::create_file( 'ran-archive-' );
 		try {
 			TemporaryArchive::with_archive(
 				static fn (): string => $path,
 				static function ( string $destination ): void {
-					self::remove( $destination );
+					TempFixtureHelper::remove_path( $destination );
 				},
 				static fn (): string => 'handed off',
 				20
@@ -178,16 +182,16 @@ final class TemporaryArchiveTest extends TestCase {
 		} catch ( TemporaryArchiveException $failure ) {
 			self::assertSame( 'archive_identity_changed', $failure->reason() );
 		} finally {
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 
-		$path        = self::allocate();
-		$replacement = self::allocate();
+		$path        = TempFixtureHelper::create_file( 'ran-archive-' );
+		$replacement = TempFixtureHelper::create_file( 'ran-archive-' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Keep the original inode live so Linux ext4/tmpfs cannot reuse it on rename().
 		$held = fopen( $path, 'rb' );
 		self::assertIsResource( $held );
 		try {
-			self::write( $replacement, 'swapped data' );
+			TempFixtureHelper::write_file( $replacement, 'swapped data' );
 			TemporaryArchive::with_archive(
 				static fn (): string => $path,
 				static function ( string $destination ) use ( $replacement ): void {
@@ -205,20 +209,19 @@ final class TemporaryArchiveTest extends TestCase {
 		} finally {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release the held inode fixture handle.
 			fclose( $held );
-			self::remove( $replacement );
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $replacement, $path );
 		}
 	}
 
 	public function test_acquisition_and_consumer_exceptions_preserve_cleanup(): void {
 		$expected = new RuntimeException( 'Test callback failed.' );
 		foreach ( array( true, false ) as $fail_acquire ) {
-			$path = self::allocate();
+			$path = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
 				TemporaryArchive::with_archive(
 					static fn (): string => $path,
 					static function ( string $destination ) use ( $fail_acquire, $expected ): void {
-						self::write( $destination, 'archive data' );
+						TempFixtureHelper::write_file( $destination, 'archive data' );
 						if ( $fail_acquire ) {
 							throw $expected;
 						}
@@ -238,32 +241,34 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertSame( $expected, $failure );
 				self::assertFileDoesNotExist( $path );
 			} finally {
-				self::remove( $path );
+				TempFixtureHelper::remove_path( $path );
 			}
 		}
 	}
 
 	public function test_consumer_can_remove_the_archive(): void {
-		$path = self::allocate();
+		$path = TempFixtureHelper::create_file( 'ran-archive-' );
 		try {
 			TemporaryArchive::with_archive(
 				static fn (): string => $path,
 				static function ( string $destination ): void {
-					self::write( $destination, 'archive data' );
+					TempFixtureHelper::write_file( $destination, 'archive data' );
 				},
-				self::remove( ... ),
+				static function ( string $archive ): void {
+					TempFixtureHelper::remove_path( $archive );
+				},
 				20
 			);
 			self::assertFileDoesNotExist( $path );
 		} finally {
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
 	public function test_relative_allocation_is_cleaned_up_after_a_working_directory_change(): void {
 		$directory = getcwd();
 		self::assertIsString( $directory );
-		$path     = self::allocate();
+		$path     = TempFixtureHelper::create_file( 'ran-archive-' );
 		$resolved = realpath( $path );
 		self::assertIsString( $resolved );
 
@@ -274,7 +279,7 @@ final class TemporaryArchiveTest extends TestCase {
 				static function ( string $destination ) use ( $directory, $resolved ): void {
 					self::assertSame( $resolved, $destination );
 					self::assertTrue( chdir( $directory ) );
-					self::write( $destination, 'archive data' );
+					TempFixtureHelper::write_file( $destination, 'archive data' );
 				},
 				static function ( string $archive ) use ( $resolved ): void {
 					self::assertSame( $resolved, $archive );
@@ -285,7 +290,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertFileDoesNotExist( $path );
 		} finally {
 			chdir( $directory );
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
@@ -298,14 +303,14 @@ final class TemporaryArchiveTest extends TestCase {
 			return static function ( string $archive ) use ( $contents, $mode_bits ): void {
 				$mode = fileperms( $archive );
 				self::assertIsInt( $mode );
-				self::remove( $archive );
-				self::write( $archive, $contents );
+				TempFixtureHelper::remove_path( $archive );
+				TempFixtureHelper::write_file( $archive, $contents );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Match the replaced file's metadata, or differ only by the given bits.
 				self::assertTrue( chmod( $archive, ( $mode & 07777 ) ^ $mode_bits ) );
 			};
 		};
 		$write   = static function ( string $destination ): void {
-			self::write( $destination, 'archive data' );
+			TempFixtureHelper::write_file( $destination, 'archive data' );
 		};
 		$fail    = static function () use ( $failure ): never {
 			throw $failure;
@@ -344,7 +349,7 @@ final class TemporaryArchiveTest extends TestCase {
 			),
 		);
 		foreach ( $cases as $label => [ $acquire, $consume, $digest, $reason, $expected_exception, $left ] ) {
-			$path = self::allocate();
+			$path = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
 				$result = TemporaryArchive::with_archive( static fn (): string => $path, $acquire, $consume, 20, $digest );
 				self::assertNull( $reason, $label );
@@ -363,14 +368,17 @@ final class TemporaryArchiveTest extends TestCase {
 				} else {
 					self::assertStringEqualsFile( $path, $left, $label );
 				}
-				self::remove( $path );
+				TempFixtureHelper::remove_path( $path );
 			}
 		}
 	}
 
-	/** @return array<string, array{bool, bool, array<string, int>, ?int, ?string}> */
-	public static function digest_io_cases(): array {
-		return array(
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_digest_uses_nonblocking_open_and_verifies_fstat(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
+
+		$cases = array(
 			'non-blocking regular handle' => array( false, false, array(), null, null ),
 			'fopen fails'                 => array( true, false, array(), null, 'read_failed' ),
 			'fstat fails'                 => array( false, true, array(), null, 'read_failed' ),
@@ -380,45 +388,42 @@ final class TemporaryArchiveTest extends TestCase {
 			'fstat reports changed size'  => array( false, false, array( 'size' => 11 ), null, 'archive_identity_changed' ),
 			'short hash stream read'      => array( false, false, array(), 5, 'read_failed' ),
 		);
-	}
 
-	/** @param array<string, int> $fstat_override Field overrides for fstat(). */
-	#[DataProvider( 'digest_io_cases' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_digest_uses_nonblocking_open_and_verifies_fstat(
-		bool $fail_open,
-		bool $fail_fstat,
-		array $fstat_override,
-		?int $short_hash_read,
-		?string $expected_reason
-	): void {
-		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
-		self::$fail_open       = $fail_open;
-		self::$fail_fstat      = $fail_fstat;
-		self::$fstat_override  = $fstat_override;
-		self::$short_hash_read = $short_hash_read;
+		foreach ( $cases as $label => [ $fail_open, $fail_fstat, $fstat_override, $short_hash_read, $expected_reason ] ) {
+			self::$handles         = array();
+			self::$modes           = array();
+			self::$fail_open       = $fail_open;
+			self::$fail_fstat      = $fail_fstat;
+			self::$fstat_override  = $fstat_override;
+			self::$short_hash_read = $short_hash_read;
 
-		$path = self::allocate();
-		try {
-			$result = TemporaryArchive::with_archive(
-				static fn (): string => $path,
-				static function ( string $destination ): void {
-					self::write( $destination, 'archive data' );
-				},
-				static fn ( string $archive, string $digest, int $size ): int => $size,
-				20
-			);
-			self::assertNull( $expected_reason );
-			self::assertSame( 12, $result );
-		} catch ( TemporaryArchiveException $failure ) {
-			self::assertSame( $expected_reason, $failure->reason() );
-		} finally {
-			self::assertSame( array( 'rbn' ), self::$modes );
-			foreach ( self::$handles as $handle ) {
-				self::assertFalse( is_resource( $handle ) );
+			$path = TempFixtureHelper::create_file( 'ran-archive-' );
+			try {
+				$result = TemporaryArchive::with_archive(
+					static fn (): string => $path,
+					static function ( string $destination ): void {
+						TempFixtureHelper::write_file( $destination, 'archive data' );
+					},
+					static fn ( string $archive, string $digest, int $size ): int => $size,
+					20
+				);
+				self::assertNull( $expected_reason, $label );
+				self::assertSame( 12, $result, $label );
+			} catch ( TemporaryArchiveException $failure ) {
+				self::assertSame( $expected_reason, $failure->reason(), $label );
+			} finally {
+				self::assertSame( array( 'rbn' ), self::$modes, $label );
+				foreach ( self::$handles as $handle ) {
+					self::assertFalse( is_resource( $handle ), $label );
+				}
+				self::$handles         = array();
+				self::$modes           = array();
+				self::$fail_open       = false;
+				self::$fail_fstat      = false;
+				self::$fstat_override  = array();
+				self::$short_hash_read = null;
+				TempFixtureHelper::remove_path( $path );
 			}
-			self::remove( $path );
 		}
 	}
 
@@ -429,12 +434,12 @@ final class TemporaryArchiveTest extends TestCase {
 		self::$zero_inode        = true;
 		self::$fail_open_on_call = 2;
 
-		$path = self::allocate();
+		$path = TempFixtureHelper::create_file( 'ran-archive-' );
 		try {
 			TemporaryArchive::with_archive(
 				static fn (): string => $path,
 				static function ( string $destination ): void {
-					self::write( $destination, 'archive data' );
+					TempFixtureHelper::write_file( $destination, 'archive data' );
 				},
 				static fn (): string => 'used',
 				20
@@ -447,7 +452,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertSame( array( 'rbn', 'rbn' ), self::$modes );
 			self::assertStringEqualsFile( $path, 'archive data' );
 		} finally {
-			self::remove( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
@@ -465,15 +470,15 @@ final class TemporaryArchiveTest extends TestCase {
 			}
 		);
 
-		$primary_path = self::allocate();
-		$cleanup_path = self::allocate();
+		$primary_path = TempFixtureHelper::create_file( 'ran-archive-' );
+		$cleanup_path = TempFixtureHelper::create_file( 'ran-archive-' );
 		try {
 			$expected = new RuntimeException( 'Primary callback failure.' );
 			try {
 				TemporaryArchive::with_archive(
 					static fn (): string => $primary_path,
 					static function ( string $destination ): void {
-						self::write( $destination, 'archive data' );
+						TempFixtureHelper::write_file( $destination, 'archive data' );
 					},
 					static function ( string $archive, string $digest, int $size ) use ( $expected ): void {
 						if ( 12 === $size ) {
@@ -491,7 +496,7 @@ final class TemporaryArchiveTest extends TestCase {
 				TemporaryArchive::with_archive(
 					static fn (): string => $cleanup_path,
 					static function ( string $destination ): void {
-						self::write( $destination, 'archive data' );
+						TempFixtureHelper::write_file( $destination, 'archive data' );
 					},
 					static fn (): string => 'used',
 					20
@@ -505,18 +510,17 @@ final class TemporaryArchiveTest extends TestCase {
 		} finally {
 			restore_error_handler();
 			self::$warn_on_unlink = false;
-			self::remove( $primary_path );
-			self::remove( $cleanup_path );
+			TempFixtureHelper::remove_path( $primary_path, $cleanup_path );
 		}
 	}
 
 	public function test_copy_to_creates_private_verified_copy_and_returns_stat(): void {
-		$source      = self::allocate();
+		$source      = TempFixtureHelper::create_file( 'ran-archive-' );
 		$destination = $source . '-copy.zip';
 		$payload     = 'verified archive payload bytes';
 		$digest      = hash( 'sha256', $payload );
 		try {
-			self::write( $source, $payload );
+			TempFixtureHelper::write_file( $source, $payload );
 			$source_stat = RegularFileStat::read( $source );
 			self::assertIsArray( $source_stat );
 
@@ -546,16 +550,15 @@ final class TemporaryArchiveTest extends TestCase {
 			// Calling delete_owned again on an absent path returns true.
 			self::assertTrue( TemporaryArchive::delete_owned( $destination, $dest_stat, $digest ) );
 		} finally {
-			self::remove( $destination );
-			self::remove( $source );
+			TempFixtureHelper::remove_path( $destination, $source );
 		}
 	}
 
 	public function test_copy_to_rejects_invalid_arguments_and_stream_wrappers(): void {
-		$source = self::allocate();
+		$source = TempFixtureHelper::create_file( 'ran-archive-' );
 		$valid  = str_repeat( 'a', 64 );
 		try {
-			self::write( $source, 'payload' );
+			TempFixtureHelper::write_file( $source, 'payload' );
 			$cases = array(
 				'empty source'        => array( '', $source . '-out', 7, $valid, 10 ),
 				'empty destination'   => array( $source, '   ', 7, $valid, 10 ),
@@ -579,14 +582,13 @@ final class TemporaryArchiveTest extends TestCase {
 				}
 			}
 		} finally {
-			self::remove( $source . '-out' );
-			self::remove( $source );
+			TempFixtureHelper::remove_path( $source . '-out', $source );
 		}
 	}
 
 	public function test_copy_to_refuses_existing_destination_symlink_source_and_rolls_back_on_mismatch(): void {
-		$source      = self::allocate();
-		$existing    = self::allocate();
+		$source      = TempFixtureHelper::create_file( 'ran-archive-' );
+		$existing    = TempFixtureHelper::create_file( 'ran-archive-' );
 		$dst_link    = $source . '-dst-link';
 		$broken_link = $source . '-broken-link';
 		$src_link    = $source . '-src-link';
@@ -594,8 +596,8 @@ final class TemporaryArchiveTest extends TestCase {
 		$payload     = 'exact bytes';
 		$digest      = hash( 'sha256', $payload );
 		try {
-			self::write( $source, $payload );
-			self::write( $existing, 'keep me' );
+			TempFixtureHelper::write_file( $source, $payload );
+			TempFixtureHelper::write_file( $existing, 'keep me' );
 			self::assertTrue( symlink( $existing, $dst_link ) );
 			self::assertTrue( symlink( $source . '-dangling-target', $broken_link ) );
 			self::assertTrue( symlink( $source, $src_link ) );
@@ -605,7 +607,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertIsArray( $source_stat );
 			$drifted_stat        = $source_stat;
 			$drifted_stat['ino'] = $source_stat['ino'] + 999999;
-			$empty               = self::allocate();
+			$empty               = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
 				$cases = array(
 					'existing destination'   => array( $source, $existing, strlen( $payload ), $digest, null, null, 'copy_failed' ),
@@ -632,38 +634,24 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $source . '-dangling-target' );
 				self::assertFileDoesNotExist( $destination );
 			} finally {
-				self::remove( $empty );
+				TempFixtureHelper::remove_path( $empty );
 			}
 		} finally {
-			if ( is_link( $dst_link ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test symlink fixture.
-				unlink( $dst_link );
-			}
-			if ( is_link( $broken_link ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test symlink fixture.
-				unlink( $broken_link );
-			}
-			if ( is_link( $src_link ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test symlink fixture.
-				unlink( $src_link );
-			}
-			self::remove( $destination );
-			self::remove( $existing );
-			self::remove( $source );
+			TempFixtureHelper::remove_path( $dst_link, $broken_link, $src_link, $destination, $existing, $source );
 		}
 	}
 
 	public function test_delete_owned_leaves_foreign_file_and_symlink_untouched(): void {
-		$owned       = self::allocate();
-		$replacement = self::allocate();
+		$owned       = TempFixtureHelper::create_file( 'ran-archive-' );
+		$replacement = TempFixtureHelper::create_file( 'ran-archive-' );
 		$symlink     = $owned . '-sym';
 		try {
-			self::write( $owned, 'original' );
+			TempFixtureHelper::write_file( $owned, 'original' );
 			$stat = RegularFileStat::read( $owned );
 			self::assertIsArray( $stat );
 
 			// Replace with a distinct live inode while holding original stat.
-			self::write( $replacement, 'foreign' );
+			TempFixtureHelper::write_file( $replacement, 'foreign' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold original inode to prevent inode reuse on rename.
 			$held = fopen( $owned, 'rb' );
 			self::assertIsResource( $held );
@@ -687,26 +675,23 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFalse( TemporaryArchive::delete_owned( $broken, $stat ) );
 				self::assertTrue( is_link( $broken ) );
 			} finally {
-				if ( is_link( $broken ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test symlink fixture.
-					unlink( $broken );
-				}
+				TempFixtureHelper::remove_path( $broken );
 			}
 
 			// In-place rewrite with different length on the same inode must be refused by delete_owned.
-			$in_place = self::allocate();
+			$in_place = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
-				self::write( $in_place, 'original' );
+				TempFixtureHelper::write_file( $in_place, 'original' );
 				$orig_stat = RegularFileStat::read( $in_place );
 				self::assertIsArray( $orig_stat );
-				self::write( $in_place, 'rewritten-longer' );
+				TempFixtureHelper::write_file( $in_place, 'rewritten-longer' );
 				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $orig_stat, hash( 'sha256', 'original' ) ) );
 				self::assertStringEqualsFile( $in_place, 'rewritten-longer' );
 
 				// Same-length in-place rewrite on the same inode (even within the same second) must also be refused when digest is supplied.
 				$same_len_stat = RegularFileStat::read( $in_place );
 				self::assertIsArray( $same_len_stat );
-				self::write( $in_place, 'REWRITTEN-LONGER' );
+				TempFixtureHelper::write_file( $in_place, 'REWRITTEN-LONGER' );
 				self::assertFalse( TemporaryArchive::delete_owned( $in_place, $same_len_stat, hash( 'sha256', 'rewritten-longer' ) ) );
 				self::assertStringEqualsFile( $in_place, 'REWRITTEN-LONGER' );
 
@@ -723,11 +708,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertTrue( TemporaryArchive::delete_owned( $in_place, $ro_stat, hash( 'sha256', 'REWRITTEN-LONGER' ) ) );
 				self::assertFileDoesNotExist( $in_place );
 			} finally {
-				if ( file_exists( $in_place ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write bit before test cleanup.
-					chmod( $in_place, 0600 );
-				}
-				self::remove( $in_place );
+				TempFixtureHelper::remove_path( $in_place );
 			}
 
 			// Stream wrapper and empty/NUL paths return false; malformed expected digest throws InvalidArgumentException.
@@ -741,12 +722,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertStringEqualsFile( $owned, 'foreign' );
 			}
 		} finally {
-			if ( is_link( $symlink ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test symlink fixture.
-				unlink( $symlink );
-			}
-			self::remove( $replacement );
-			self::remove( $owned );
+			TempFixtureHelper::remove_path( $symlink, $replacement, $owned );
 		}
 	}
 
@@ -764,13 +740,13 @@ final class TemporaryArchiveTest extends TestCase {
 			}
 		);
 
-		$source      = self::allocate();
+		$source      = TempFixtureHelper::create_file( 'ran-archive-' );
 		$destination = $source . '-zero-ino.zip';
 		$rollback    = $source . '-zero-ino-rb.zip';
 		$payload     = 'zero inode bytes';
 		$digest      = hash( 'sha256', $payload );
 		try {
-			self::write( $source, $payload );
+			TempFixtureHelper::write_file( $source, $payload );
 			$source_stat = RegularFileStat::read( $source );
 			self::assertIsArray( $source_stat );
 			self::assertSame( 0, $source_stat['ino'] );
@@ -789,7 +765,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assertFileDoesNotExist( $destination );
 
 			// Zero-inode empty file (size === 0) may be unlinked with a null digest.
-			$zero_empty      = self::allocate();
+			$zero_empty      = TempFixtureHelper::create_file( 'ran-archive-' );
 			$zero_empty_stat = RegularFileStat::read( $zero_empty );
 			self::assertIsArray( $zero_empty_stat );
 			self::assertSame( 0, $zero_empty_stat['size'] );
@@ -804,7 +780,7 @@ final class TemporaryArchiveTest extends TestCase {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write partial bytes to the owned open handle before foreign path replacement.
 					fwrite( $to, 'PART' );
 					$foreign = $zero_race . '.tmp';
-					self::write( $foreign, 'FOREIGN_CONTENT' );
+					TempFixtureHelper::write_file( $foreign, 'FOREIGN_CONTENT' );
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace destination path with a foreign file on the same device.
 					rename( $foreign, $zero_race );
 					return 4;
@@ -819,7 +795,7 @@ final class TemporaryArchiveTest extends TestCase {
 				}
 			} finally {
 				self::$stream_copy_override = null;
-				self::remove( $zero_race );
+				TempFixtureHelper::remove_path( $zero_race );
 			}
 
 			// Zero-inode partial write failure (no foreign replacement) must roll back the partial destination cleanly.
@@ -840,7 +816,7 @@ final class TemporaryArchiveTest extends TestCase {
 				}
 			} finally {
 				self::$stream_copy_override = null;
-				self::remove( $zero_partial );
+				TempFixtureHelper::remove_path( $zero_partial );
 			}
 
 			// Zero-inode same-size replacement right after close must fail closed and preserve the tampered/foreign file,
@@ -855,7 +831,7 @@ final class TemporaryArchiveTest extends TestCase {
 						if ( ! $closed_once && is_file( $zero_post_close ) ) {
 							$closed_once           = true;
 							self::$short_hash_read = null;
-							self::write( $zero_post_close, $tampered );
+							TempFixtureHelper::write_file( $zero_post_close, $tampered );
 						}
 					};
 					try {
@@ -869,7 +845,7 @@ final class TemporaryArchiveTest extends TestCase {
 				} finally {
 					self::$short_hash_read       = null;
 					self::$after_fclose_callback = null;
-					self::remove( $zero_post_close );
+					TempFixtureHelper::remove_path( $zero_post_close );
 				}
 			}
 
@@ -926,9 +902,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::$fstat_override        = array();
 			self::$stream_copy_override  = null;
 			self::$after_fclose_callback = null;
-			self::remove( $rollback );
-			self::remove( $destination );
-			self::remove( $source );
+			TempFixtureHelper::remove_path( $rollback, $destination, $source );
 		}
 	}
 
@@ -937,18 +911,18 @@ final class TemporaryArchiveTest extends TestCase {
 	public function test_copy_to_and_delete_owned_real_inode_race_and_io_fault_guards(): void {
 		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
 
-		$source  = self::allocate();
+		$source  = TempFixtureHelper::create_file( 'ran-archive-' );
 		$payload = 'real inode archive payload';
 		$digest  = hash( 'sha256', $payload );
 		$target  = $source . '-target.zip';
 		try {
-			self::write( $source, $payload );
+			TempFixtureHelper::write_file( $source, $payload );
 
 			// 1. Destination appearing between lstat() and fopen('x+b') must fail closed without overwriting.
 			self::$before_open_callback = static function ( string $path ) use ( $target ): void {
 				if ( $path === $target ) {
 					self::$before_open_callback = null;
-					self::write( $target, 'raced-existing' );
+					TempFixtureHelper::write_file( $target, 'raced-existing' );
 				}
 			};
 			try {
@@ -959,7 +933,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertStringEqualsFile( $target, 'raced-existing' );
 			} finally {
 				self::$before_open_callback = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 2. Short write on real inode rolls back partial file cleanly.
@@ -977,7 +951,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $target );
 			} finally {
 				self::$stream_copy_override = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 2b. Short write with foreign inode swap on real inode leaves foreign file untouched during rollback.
@@ -986,7 +960,7 @@ final class TemporaryArchiveTest extends TestCase {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Write partial bytes to owned handle before foreign inode replacement.
 				fwrite( $to, 'AB' );
 				$foreign = $target . '.swap';
-				self::write( $foreign, 'FOREIGN_REAL_INODE' );
+				TempFixtureHelper::write_file( $foreign, 'FOREIGN_REAL_INODE' );
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Atomically replace destination path with a distinct inode.
 				rename( $foreign, $target );
 				return 2;
@@ -1000,7 +974,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertStringEqualsFile( $target, 'FOREIGN_REAL_INODE' );
 			} finally {
 				self::$stream_copy_override = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 3. Oversized stream copy exceeds limit and rolls back cleanly.
@@ -1019,7 +993,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $target );
 			} finally {
 				self::$stream_copy_override = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 4. fflush() failure throws copy_failed and rolls back cleanly.
@@ -1032,7 +1006,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $target );
 			} finally {
 				self::$fail_fflush = false;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 5. fclose() failure throws copy_failed and rolls back cleanly.
@@ -1045,7 +1019,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $target );
 			} finally {
 				self::$fail_fclose = false;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 6. Same-size in-place rewrite after close fails closed as digest_mismatch (or archive_identity_changed if crossing a second boundary).
@@ -1054,7 +1028,7 @@ final class TemporaryArchiveTest extends TestCase {
 			self::$after_fclose_callback = static function () use ( $target, $tampered, &$rewrote ): void {
 				if ( ! $rewrote && is_file( $target ) ) {
 					$rewrote = true;
-					self::write( $target, $tampered );
+					TempFixtureHelper::write_file( $target, $tampered );
 				}
 			};
 			try {
@@ -1064,7 +1038,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertContains( $e->reason(), array( 'digest_mismatch', 'archive_identity_changed' ) );
 			} finally {
 				self::$after_fclose_callback = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 7. Post-close foreign replacement fails closed as archive_identity_changed and leaves foreign file intact.
@@ -1073,7 +1047,7 @@ final class TemporaryArchiveTest extends TestCase {
 				if ( ! $swapped && is_file( $target ) ) {
 					$swapped = true;
 					$foreign = $target . '.foreign';
-					self::write( $foreign, 'foreign-after-close' );
+					TempFixtureHelper::write_file( $foreign, 'foreign-after-close' );
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Replace destination with a distinct inode right after close.
 					rename( $foreign, $target );
 				}
@@ -1087,13 +1061,13 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertStringEqualsFile( $target, 'foreign-after-close' );
 			} finally {
 				self::$after_fclose_callback = null;
-				self::remove( $target );
+				TempFixtureHelper::remove_path( $target );
 			}
 
 			// 8. delete_owned() returns false when unlink() fails and preserves 0400 POSIX custody metadata so a later retry still succeeds.
-			$keep = self::allocate();
+			$keep = TempFixtureHelper::create_file( 'ran-archive-' );
 			try {
-				self::write( $keep, 'keep-on-unlink-fail' );
+				TempFixtureHelper::write_file( $keep, 'keep-on-unlink-fail' );
 				if ( 'Windows' !== PHP_OS_FAMILY ) {
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Verify POSIX delete_owned() does not mutate 0400 mode before a failed unlink().
 					chmod( $keep, 0400 );
@@ -1111,11 +1085,7 @@ final class TemporaryArchiveTest extends TestCase {
 				self::assertFileDoesNotExist( $keep );
 			} finally {
 				self::$fail_unlink = false;
-				if ( file_exists( $keep ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore write bit before test cleanup.
-					chmod( $keep, 0600 );
-				}
-				self::remove( $keep );
+				TempFixtureHelper::remove_path( $keep );
 			}
 		} finally {
 			self::$before_open_callback  = null;
@@ -1124,15 +1094,12 @@ final class TemporaryArchiveTest extends TestCase {
 			self::$fail_fflush           = false;
 			self::$fail_fclose           = false;
 			self::$fail_unlink           = false;
-			self::remove( $target );
-			self::remove( $source );
+			TempFixtureHelper::remove_path( $target, $source );
 		}
 	}
 
 	public function test_read_stat_and_is_absent_handle_local_paths_errors_and_parent_visibility(): void {
-		$dir = sys_get_temp_dir() . '/ran-archive-probe-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp directory for stat/absence tests.
-		self::assertTrue( mkdir( $dir, 0700, true ) );
+		$dir     = TempFixtureHelper::create_dir( 'ran-archive-probe-' );
 		$file    = $dir . '/archive.zip';
 		$missing = $dir . '/absent.zip';
 		$symlink = $dir . '/link.zip';
@@ -1140,7 +1107,7 @@ final class TemporaryArchiveTest extends TestCase {
 		$locked  = $dir . '/unsearchable';
 		$child   = $locked . '/missing.zip';
 		try {
-			self::write( $file, 'probe-payload' );
+			TempFixtureHelper::write_file( $file, 'probe-payload' );
 			$stat = TemporaryArchive::read_stat( $file );
 			self::assertIsArray( $stat );
 			self::assertSame( RegularFileStat::read( $file ), $stat );
@@ -1195,103 +1162,55 @@ final class TemporaryArchiveTest extends TestCase {
 			}
 
 			// Under open_basedir, symlinks pointing outside the allowed tree must fail closed (not report absent), while truly missing files inside the allowed tree still report absent.
-			$outside = sys_get_temp_dir() . '/ran-archive-outside-' . bin2hex( random_bytes( 6 ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated outside directory for open_basedir symlink probe.
-			if ( mkdir( $outside, 0700, true ) ) {
-				$outside_target  = $outside . '/secret.txt';
-				$outside_missing = $outside . '/missing.txt';
-				$live_out_link   = $dir . '/live-out-link';
-				$dang_out_link   = $dir . '/dang-out-link';
-				try {
-					self::write( $outside_target, 'outside' );
-					if ( function_exists( 'symlink' ) && @symlink( $outside_target, $live_out_link ) && @symlink( $outside_missing, $dang_out_link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
-						$allowed_basedir = ( realpath( $dir ) ?: $dir ) . PATH_SEPARATOR . dirname( __DIR__, 2 ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Fallback when realpath fails on virtual paths.
-						$probe_script    = dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php';
-						$cmd             = sprintf(
-							'%s -d %s %s %s %s %s %s',
-							escapeshellarg( PHP_BINARY ),
-							escapeshellarg( 'open_basedir=' . $allowed_basedir ),
-							escapeshellarg( $probe_script ),
-							escapeshellarg( $live_out_link ),
-							escapeshellarg( $dang_out_link ),
-							escapeshellarg( $outside_missing ),
-							escapeshellarg( $missing )
-						);
-						$lines           = array();
-						$exit_code       = 0;
-						// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_exec -- Run maintained open_basedir probe fixture in isolated subprocess.
-						exec( $cmd, $lines, $exit_code );
-						self::assertSame( 0, $exit_code, implode( "\n", $lines ) );
-						$decoded = json_decode( implode( "\n", $lines ), true, 16, JSON_THROW_ON_ERROR );
-						self::assertIsArray( $decoded );
-						$expected_probe = array(
-							$live_out_link   => array(
-								'read_stat' => null,
-								'is_absent' => false,
-							),
-							$dang_out_link   => array(
-								'read_stat' => null,
-								'is_absent' => false,
-							),
-							$outside_missing => array(
-								'read_stat' => null,
-								'is_absent' => false,
-							),
-							$missing         => array(
-								'read_stat' => null,
-								'is_absent' => true,
-							),
-						);
-						self::assertSame( $expected_probe, $decoded );
-					}
-				} finally {
-					foreach ( array( $live_out_link, $dang_out_link, $outside_target ) as $entry ) {
-						if ( is_link( $entry ) || is_file( $entry ) ) {
-							// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated open_basedir probe entries.
-							unlink( $entry );
-						}
-					}
-					if ( is_dir( $outside ) ) {
-						// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated outside fixture directory.
-						rmdir( $outside );
-					}
+			$outside         = TempFixtureHelper::create_dir( 'ran-archive-outside-' );
+			$outside_target  = $outside . '/secret.txt';
+			$outside_missing = $outside . '/missing.txt';
+			$live_out_link   = $dir . '/live-out-link';
+			$dang_out_link   = $dir . '/dang-out-link';
+			try {
+				TempFixtureHelper::write_file( $outside_target, 'outside' );
+				if ( function_exists( 'symlink' ) && @symlink( $outside_target, $live_out_link ) && @symlink( $outside_missing, $dang_out_link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+					$allowed_basedir = ( realpath( $dir ) ?: $dir ) . PATH_SEPARATOR . dirname( __DIR__, 2 ); // phpcs:ignore Universal.Operators.DisallowShortTernary.Found -- Fallback when realpath fails on virtual paths.
+					$probe           = TempFixtureHelper::run_process(
+						array(
+							PHP_BINARY,
+							'-d',
+							'open_basedir=' . $allowed_basedir,
+							dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php',
+							$live_out_link,
+							$dang_out_link,
+							$outside_missing,
+							$missing,
+						)
+					);
+					self::assertSame( 0, $probe['exit'], $probe['stderr'] );
+					$decoded = json_decode( $probe['stdout'], true, 16, JSON_THROW_ON_ERROR );
+					self::assertIsArray( $decoded );
+					$expected_probe = array(
+						$live_out_link   => array(
+							'read_stat' => null,
+							'is_absent' => false,
+						),
+						$dang_out_link   => array(
+							'read_stat' => null,
+							'is_absent' => false,
+						),
+						$outside_missing => array(
+							'read_stat' => null,
+							'is_absent' => false,
+						),
+						$missing         => array(
+							'read_stat' => null,
+							'is_absent' => true,
+						),
+					);
+					self::assertSame( $expected_probe, $decoded );
 				}
+			} finally {
+				TempFixtureHelper::remove_path( $live_out_link, $dang_out_link, $outside );
 			}
 		} finally {
-			if ( is_dir( $locked ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore permissions before removing temp fixture directory.
-				chmod( $locked, 0700 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Remove isolated temp fixture directory.
-				rmdir( $locked );
-			}
-			foreach ( array( $symlink, $dangled, $file ) as $entry ) {
-				if ( is_link( $entry ) || is_file( $entry ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Clean up isolated temp fixture entries.
-					unlink( $entry );
-				}
-			}
-			if ( is_dir( $dir ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Clean up isolated temp fixture directory.
-				rmdir( $dir );
-			}
-		}
-	}
-
-	private static function allocate(): string {
-		$path = tempnam( sys_get_temp_dir(), 'ran-archive-' );
-		self::assertIsString( $path );
-		return $path;
-	}
-
-	private static function write( string $path, string $contents ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write the acquisition bytes to the allocated test file.
-		self::assertSame( strlen( $contents ), file_put_contents( $path, $contents ) );
-	}
-
-	private static function remove( string $path ): void {
-		if ( is_file( $path ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the allocated test file.
-			unlink( $path );
+			TempFixtureHelper::remove_path( $dir );
 		}
 	}
 }

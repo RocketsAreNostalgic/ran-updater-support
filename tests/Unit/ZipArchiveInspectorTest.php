@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ZipArchiveInspector checked opens, inventory scanning, and bounded entry streaming.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests\Unit
+ */
 
 declare(strict_types=1);
 
@@ -6,35 +11,25 @@ namespace RAN\UpdaterSupport\V1\Tests\Unit;
 
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 use ZipArchive;
 
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
+
+/** Verifies ZipArchiveInspector CHECKCONS opens, inventory safety gates, and stream integrity checks. */
 final class ZipArchiveInspectorTest extends TestCase {
 
-	private string $dir;
+	private string $dir = '';
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->dir = sys_get_temp_dir() . '/ran-zip-inspector-' . bin2hex( random_bytes( 6 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp dir for ZIP tests.
-		mkdir( $this->dir, 0700, true );
+		$this->dir = TempFixtureHelper::create_dir( 'ran-zip-inspector-' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
-		if ( ! is_dir( $this->dir ) ) {
-			return;
-		}
-		$entries = scandir( $this->dir );
-		foreach ( is_array( $entries ) ? $entries : array() as $entry ) {
-			if ( '.' === $entry || '..' === $entry ) {
-				continue;
-			}
-			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- Fixture teardown.
-			@unlink( $this->dir . '/' . $entry );
-		}
-		// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Fixture teardown.
-		@rmdir( $this->dir );
+		TempFixtureHelper::remove_path( $this->dir );
 	}
 
 	public function test_open_checked_and_verify_readable_enforce_checkcons_and_closed_failures(): void {
@@ -64,8 +59,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 
 		// Non-ZIP bytes fail closed as zip_not_archive.
 		$not_zip = $this->dir . '/not-zip.bin';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write non-ZIP fixture bytes.
-		file_put_contents( $not_zip, 'not a zip file' );
+		TempFixtureHelper::write_file( $not_zip, 'not a zip file' );
 		self::assertSame( 'zip_not_archive', ZipArchiveInspector::verify_readable( $not_zip ) );
 
 		// Central-vs-local header mismatch fails CHECKCONS as zip_inconsistent.
@@ -75,8 +69,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertIsInt( $central );
 		$patched = substr_replace( $bytes, pack( 'V', 0xdeadbeef ), $central + 16, 4 );
 		$incons  = $this->dir . '/inconsistent.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write synthetic CHECKCONS mismatch fixture.
-		file_put_contents( $incons, $patched );
+		TempFixtureHelper::write_file( $incons, $patched );
 		$incons_err = ZipArchiveInspector::verify_readable( $incons );
 		self::assertSame( 'zip_inconsistent', $incons_err );
 		self::assertContains( $incons_err, ZipArchiveInspector::OPEN_FAILURES );
@@ -111,8 +104,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 
 		// Empty archive.
 		$empty = $this->dir . '/empty.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write minimal empty EOCD ZIP.
-		file_put_contents( $empty, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
+		TempFixtureHelper::write_file( $empty, "PK\x05\x06" . str_repeat( "\x00", 18 ) );
 		$empty_res = $this->scan_file( $empty, 1024 );
 		self::assertFalse( $empty_res['ok'] );
 		self::assertSame( 'archive_empty', $empty_res['code'] );
@@ -390,8 +382,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 		$raw     = substr_replace( $raw, $flipped, $central + 16, 4 );
 		$raw     = substr_replace( $raw, $flipped, ( (int) $local['offset'] ) + 14, 4 );
 		$corrupt = $this->dir . '/corrupt-crc.zip';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write synthetic corrupt-CRC ZIP fixture.
-		file_put_contents( $corrupt, $raw );
+		TempFixtureHelper::write_file( $corrupt, $raw );
 		$corrupt_zip = ZipArchiveInspector::open_checked( $corrupt );
 		self::assertInstanceOf( ZipArchive::class, $corrupt_zip );
 		$corrupt_scan = ZipArchiveInspector::scan_inventory( $corrupt_zip, 1024 * 1024 );

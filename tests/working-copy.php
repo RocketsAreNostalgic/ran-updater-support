@@ -1,18 +1,23 @@
 <?php
+/**
+ * CLI contract suite for TargetWorkingCopy VCS markers, symlinked targets, and ancestor walks.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
 require_once dirname( __DIR__ ) . '/src/TargetWorkingCopy.php';
+require_once __DIR__ . '/fixtures/TempFixtureHelper.php';
 
 use RAN\UpdaterSupport\V1\TargetWorkingCopy;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 
 ( static function (): void {
 	if ( TargetWorkingCopy::is_working_copy( '' ) || TargetWorkingCopy::is_working_copy( "\0" ) ) {
 		throw new RuntimeException( 'An empty or NUL-byte working-copy target must be refused.' );
 	}
-	$ran_root = sys_get_temp_dir() . '/ran-working-copy-' . bin2hex( random_bytes( 8 ) );
-	// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
-	mkdir( $ran_root );
+	$ran_root = TempFixtureHelper::create_dir( 'ran-working-copy-' );
 	try {
 		$ran_target = $ran_root . '/target';
 		if ( TargetWorkingCopy::is_working_copy( $ran_target ) ) {
@@ -20,8 +25,7 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 		}
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
 		mkdir( $ran_target );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated CLI filesystem fixture requires native operations.
-		file_put_contents( $ran_target . '/composer.json', '{}' );
+		TempFixtureHelper::write_file( $ran_target . '/composer.json', '{}' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
 		mkdir( $ran_root . '/.git' );
 		if ( TargetWorkingCopy::is_working_copy( $ran_target ) ) {
@@ -62,21 +66,14 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
 					mkdir( $ran_marker_path );
 				} elseif ( 'file' === $ran_marker_type ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Isolated CLI filesystem fixture requires native operations.
-					file_put_contents( $ran_marker_path, 'marker' );
+					TempFixtureHelper::write_file( $ran_marker_path, 'marker' );
 				} else {
 					symlink( 'dangling' === $ran_marker_type ? $ran_root . '/missing' : $ran_root, $ran_marker_path );
 				}
 				if ( ! TargetWorkingCopy::is_working_copy( $ran_target ) || ! TargetWorkingCopy::is_working_copy( $ran_target . '/' ) ) {
 					throw new RuntimeException( 'Marker not detected.' );
 				}
-				if ( 'directory' === $ran_marker_type ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-					rmdir( $ran_marker_path );
-				} else {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture requires native operations.
-					unlink( $ran_marker_path );
-				}
+				TempFixtureHelper::remove_path( $ran_marker_path );
 				if ( TargetWorkingCopy::is_working_copy( $ran_target ) || TargetWorkingCopy::is_working_copy( $ran_target . '/' ) ) {
 					throw new RuntimeException( 'Removed marker still detected from stale stat cache.' );
 				}
@@ -84,9 +81,9 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 		}
 
 		// Symlinked targets, resolved ancestors, extra roots, and combined target_refusal() checks.
-		$ran_clean_root = sys_get_temp_dir() . '/ran-working-copy-clean-' . bin2hex( random_bytes( 8 ) );
-		$ran_repo_root  = sys_get_temp_dir() . '/ran-working-copy-repo-' . bin2hex( random_bytes( 8 ) );
-		$ran_abs_root   = sys_get_temp_dir() . '/ran-working-copy-abs-' . bin2hex( random_bytes( 8 ) );
+		$ran_clean_root = TempFixtureHelper::create_dir( 'ran-working-copy-clean-' );
+		$ran_repo_root  = TempFixtureHelper::create_dir( 'ran-working-copy-repo-' );
+		$ran_abs_root   = TempFixtureHelper::create_dir( 'ran-working-copy-abs-' );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
 		mkdir( $ran_clean_root . '/plugins/clean-plugin', 0700, true );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Isolated CLI filesystem fixture requires native operations.
@@ -140,26 +137,10 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 
 			// 4b. Out-of-process repointing of a cached symlinked ancestor (direct and chained L1 -> L2) is detected without an external clearstatcache().
 			$ran_repoint_link = static function ( string $target, string $link ): void {
-				$descriptors = array(
-					0 => array( 'pipe', 'r' ),
-					1 => array( 'pipe', 'w' ),
-					2 => array( 'pipe', 'w' ),
-				);
-				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Repoint symlink in a child process so PHP's in-process realpath cache is not flushed by unlink().
-				$process = proc_open( array( 'ln', '-sfn', $target, $link ), $descriptors, $pipes );
-				if ( ! is_resource( $process ) ) {
-					throw new RuntimeException( 'Failed to invoke ln -sfn for repoint fixture.' );
-				}
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
-				fclose( $pipes[0] );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
-				fclose( $pipes[1] );
-				$stderr = stream_get_contents( $pipes[2] );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
-				fclose( $pipes[2] );
-				if ( 0 !== proc_close( $process ) ) {
+				$result = TempFixtureHelper::run_process( array( 'ln', '-sfn', $target, $link ) );
+				if ( 0 !== $result['exit'] ) {
 					// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Isolated CLI fixture failure only.
-					throw new RuntimeException( 'ln -sfn failed: ' . ( is_string( $stderr ) ? $stderr : '' ) );
+					throw new RuntimeException( 'ln -sfn failed: ' . $result['stderr'] );
 				}
 			};
 			if ( '/' === DIRECTORY_SEPARATOR ) {
@@ -202,8 +183,7 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 			if ( TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin, array( $ran_clean_plugin, $ran_link_clean, $ran_clean_plugin . '/subdir' ) ) ) {
 				throw new RuntimeException( 'Extra root matching or walking through target itself was treated as an ancestor.' );
 			}
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-			rmdir( $ran_clean_plugin . '/.git' );
+			TempFixtureHelper::remove_path( $ran_clean_plugin . '/.git' );
 
 			// 6. Extra ancestor root (such as Bedrock ABSPATH outside WP_CONTENT_DIR) is walked when provided.
 			if ( ! TargetWorkingCopy::has_ancestor_working_copy( $ran_clean_plugin, array( $ran_abs_root ) ) ) {
@@ -235,62 +215,9 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 				restore_error_handler();
 			}
 		} finally {
-			foreach (
-				array(
-					$ran_clean_root . '/plugins/link-to-clean',
-					$ran_clean_root . '/plugins/link-to-repo-pkg',
-					$ran_clean_root . '/plugins/link-dangling',
-					$ran_clean_root . '/linked-packages',
-					$ran_clean_root . '/repoint-parent',
-					$ran_clean_root . '/chain-outer',
-					$ran_clean_root . '/chain-inner',
-				) as $ran_link
-			) {
-				if ( is_link( $ran_link ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture teardown.
-					unlink( $ran_link );
-				}
-			}
-			foreach (
-				array(
-					$ran_clean_root . '/plugins/clean-plugin/.git',
-					$ran_clean_root . '/plugins/clean-plugin',
-					$ran_clean_root . '/plugins',
-					$ran_clean_root,
-					$ran_repo_root . '/.git',
-					$ran_repo_root . '/packages/sub-plugin',
-					$ran_repo_root . '/packages',
-					$ran_repo_root,
-					$ran_abs_root . '/.svn',
-					$ran_abs_root,
-				) as $ran_dir
-			) {
-				if ( is_dir( $ran_dir ) ) {
-					// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture teardown.
-					rmdir( $ran_dir );
-				}
-			}
+			TempFixtureHelper::remove_path( $ran_clean_root, $ran_repo_root, $ran_abs_root );
 		}
 	} finally {
-		foreach ( array( '.git', '.svn', '.hg', '.bzr', 'composer.json' ) as $ran_name ) {
-			$ran_fixture_path = $ran_target . '/' . $ran_name;
-			if ( is_link( $ran_fixture_path ) || is_file( $ran_fixture_path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Isolated CLI filesystem fixture requires native operations.
-				unlink( $ran_fixture_path );
-			} elseif ( is_dir( $ran_fixture_path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-				rmdir( $ran_fixture_path );
-			}
-		}
-		if ( is_dir( $ran_target ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-			rmdir( $ran_target );
-		}
-		if ( is_dir( $ran_root . '/.git' ) ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-			rmdir( $ran_root . '/.git' );
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir -- Isolated CLI filesystem fixture requires native operations.
-		rmdir( $ran_root );
+		TempFixtureHelper::remove_path( $ran_root );
 	}
 } )();
