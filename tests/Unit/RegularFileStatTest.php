@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for RegularFileStat native lstat snapshots and wrapper-path refusal.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
@@ -6,12 +11,15 @@ namespace RAN\UpdaterSupport\V1\Tests;
 
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\RegularFileStat;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
+
+/** Verifies RegularFileStat field fidelity, symlink refusal, and stream-wrapper guards. */
 final class RegularFileStatTest extends TestCase {
 
 	public function test_reads_native_facts_across_modes_and_link_counts(): void {
-		$path = tempnam( sys_get_temp_dir(), 'ran-stat-' );
-		self::assertIsString( $path );
+		$path = TempFixtureHelper::create_file( 'ran-stat-' );
 		$link = $path . '-hardlink';
 		try {
 			$initial = RegularFileStat::read( $path );
@@ -27,8 +35,7 @@ final class RegularFileStatTest extends TestCase {
 			self::assertSame( 0, $initial['size'] );
 			self::assertSame( 1, $initial['nlink'] );
 
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write bytes into a native temporary fixture.
-			self::assertSame( 3, file_put_contents( $path, 'zip' ) );
+			TempFixtureHelper::write_file( $path, 'zip' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Change the actual mode observed by the native snapshot.
 			self::assertTrue( chmod( $path, 0400 ) );
 			self::assertTrue( link( $path, $link ) );
@@ -41,13 +48,12 @@ final class RegularFileStatTest extends TestCase {
 			self::assertSame( 2, $current['nlink'] );
 			self::assertSame( $current, RegularFileStat::read( $link ) );
 		} finally {
-			$this->remove_fixtures( $link, $path );
+			TempFixtureHelper::remove_path( $link, $path );
 		}
 	}
 
 	public function test_unavailable_and_non_regular_entries_return_null(): void {
-		$path = tempnam( sys_get_temp_dir(), 'ran-stat-' );
-		self::assertIsString( $path );
+		$path     = TempFixtureHelper::create_file( 'ran-stat-' );
 		$link     = $path . '-symlink';
 		$dangling = $path . '-dangling';
 		$missing  = $path . '-missing';
@@ -62,7 +68,7 @@ final class RegularFileStatTest extends TestCase {
 			self::assertNull( RegularFileStat::read( $path . "\0" ) );
 			self::assertNull( RegularFileStat::read( '' ) );
 		} finally {
-			$this->remove_fixtures( $link, $dangling, $path );
+			TempFixtureHelper::remove_path( $link, $dangling, $path );
 		}
 	}
 
@@ -93,15 +99,6 @@ final class RegularFileStatTest extends TestCase {
 			}
 		} finally {
 			restore_error_handler();
-		}
-	}
-
-	private function remove_fixtures( string ...$paths ): void {
-		foreach ( $paths as $path ) {
-			if ( is_link( $path ) || is_file( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the native temporary entries created by this test.
-				unlink( $path );
-			}
 		}
 	}
 }

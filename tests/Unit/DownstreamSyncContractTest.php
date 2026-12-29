@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for downstream sync manifest and export-ignore contracts.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests\Unit
+ */
 
 declare(strict_types=1);
 
@@ -6,9 +11,12 @@ namespace RAN\UpdaterSupport\V1\Tests\Unit;
 
 use FilesystemIterator;
 use PHPUnit\Framework\TestCase;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
 
 /**
  * Verifies the exported source-manifest fixture, namespace-rewrite safety, and
@@ -185,31 +193,12 @@ final class DownstreamSyncContractTest extends TestCase {
 	 * @return array<string, string> Map of relative path to Git attribute state (`set`, `unset`, or `unspecified`).
 	 */
 	private static function resolve_git_export_ignore_attributes( string $root, array $paths ): array {
-		$command     = array_merge( array( 'git', '-C', $root, 'check-attr', '-z', 'export-ignore', '--' ), $paths );
-		$descriptors = array(
-			0 => array( 'pipe', 'r' ),
-			1 => array( 'pipe', 'w' ),
-			2 => array( 'pipe', 'w' ),
+		$probe = TempFixtureHelper::run_process(
+			array_merge( array( 'git', '-C', $root, 'check-attr', '-z', 'export-ignore', '--' ), $paths )
 		);
+		self::assertSame( 0, $probe['exit'], 'git check-attr failed: ' . $probe['stderr'] );
 
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Invoke git check-attr with fixed argv to verify effective .gitattributes resolution.
-		$process = proc_open( $command, $descriptors, $pipes );
-		self::assertIsResource( $process, 'Failed to invoke git check-attr.' );
-
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
-		fclose( $pipes[0] );
-		$stdout = stream_get_contents( $pipes[1] );
-		$stderr = stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
-		fclose( $pipes[2] );
-
-		$exit_code = proc_close( $process );
-		self::assertSame( 0, $exit_code, 'git check-attr failed: ' . ( is_string( $stderr ) ? $stderr : '' ) );
-		self::assertIsString( $stdout );
-
-		$tokens = explode( "\0", $stdout );
+		$tokens = explode( "\0", $probe['stdout'] );
 		$count  = count( $tokens );
 		$result = array();
 		for ( $i = 0; $i + 2 < $count; $i += 3 ) {

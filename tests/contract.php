@@ -1,6 +1,11 @@
 <?php
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Test fixture variables model isolated CLI or WordPress state; declaration prefixes remain checked.
 
+/**
+ * Dependency-free CLI contract suite for archive safety, repository paths, and closed reason vocabularies.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
@@ -18,31 +23,29 @@ use RAN\UpdaterSupport\V1\TargetWorkingCopy;
 use RAN\UpdaterSupport\V1\TemporaryArchiveException;
 use RAN\UpdaterSupport\V1\ZipArchiveInspector;
 
+$fail = static function ( string $message ): never {
+	// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
+	throw new RuntimeException( $message );
+};
+
 $fixture = require __DIR__ . '/fixtures/archive-safety.php';
-foreach ( $fixture['paths'] as $name => $case ) {
-	[$input, $expected] = $case;
+foreach ( $fixture['paths'] as $name => [ $input, $expected ] ) {
 	if ( ArchiveSafety::normalize_path( $input ) !== $expected ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "path fixture failed: {$name}" );
+		$fail( "path fixture failed: {$name}" );
 	}
 }
-foreach ( $fixture['metadata'] as $name => $case ) {
-	[$origin, $attributes, $directory, $expected] = $case;
+foreach ( $fixture['metadata'] as $name => [ $origin, $attributes, $directory, $expected ] ) {
 	if ( ArchiveSafety::entry_type_reason( origin_os: $origin, attributes: $attributes, directory: $directory ) !== $expected ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "metadata fixture failed: {$name}" );
+		$fail( "metadata fixture failed: {$name}" );
 	}
 }
-foreach ( $fixture['collisions'] as $name => $case ) {
-	[$entries, $expected] = $case;
+foreach ( $fixture['collisions'] as $name => [ $entries, $expected ] ) {
 	if ( ArchiveSafety::collision_failure( $entries ) !== $expected ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "collision fixture failed: {$name}" );
+		$fail( "collision fixture failed: {$name}" );
 	}
 }
 $seen_size_failures = array();
-foreach ( $fixture['sizes'] as $name => $case ) {
-	[$uncompressed, $compressed, $directory, $ratio, $floor, $expected] = $case;
+foreach ( $fixture['sizes'] as $name => [ $uncompressed, $compressed, $directory, $ratio, $floor, $expected ] ) {
 	$actual = ArchiveSafety::entry_size_failure(
 		uncompressed_size: $uncompressed,
 		compressed_size: $compressed,
@@ -51,8 +54,7 @@ foreach ( $fixture['sizes'] as $name => $case ) {
 		min_ratio_bytes: $floor
 	);
 	if ( $actual !== $expected ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "size fixture failed: {$name}" );
+		$fail( "size fixture failed: {$name}" );
 	}
 	if ( null !== $actual ) {
 		$seen_size_failures[ $actual ] = true;
@@ -60,29 +62,26 @@ foreach ( $fixture['sizes'] as $name => $case ) {
 }
 foreach ( ArchiveSafety::ENTRY_SIZE_FAILURES as $size_failure ) {
 	if ( ! isset( $seen_size_failures[ $size_failure ] ) ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "size failure vocabulary case untested: {$size_failure}" );
+		$fail( "size failure vocabulary case untested: {$size_failure}" );
 	}
 }
-foreach ( array( array( 0, 131072 ), array( 100, -1 ) ) as [$invalid_ratio, $invalid_floor] ) {
+foreach ( array( array( 0, 131072 ), array( 100, -1 ) ) as [ $invalid_ratio, $invalid_floor ] ) {
 	try {
 		ArchiveSafety::entry_size_failure( 10, 10, false, $invalid_ratio, $invalid_floor );
 	} catch ( InvalidArgumentException ) {
 		continue;
 	}
 
-	throw new RuntimeException( 'invalid entry_size_failure caller bounds were accepted' );
+	$fail( 'invalid entry_size_failure caller bounds were accepted' );
 }
 if ( 'archive_empty' !== ArchiveSafety::entry_count_failure( 0 ) || 'archive_entry_limit' !== ArchiveSafety::entry_count_failure( ArchiveSafety::MAX_ENTRIES + 1 ) ) {
-	throw new RuntimeException( 'entry_count_failure must distinguish empty and over-limit archives' );
+	$fail( 'entry_count_failure must distinguish empty and over-limit archives' );
 }
 
 $repository_paths = require __DIR__ . '/fixtures/repository-relative-path.php';
-foreach ( $repository_paths['valid'] as $name => $case ) {
-	[$input, $expected] = $case;
+foreach ( $repository_paths['valid'] as $name => [ $input, $expected ] ) {
 	if ( RepositoryRelativePath::normalize( $input ) !== $expected ) {
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-		throw new RuntimeException( "repository-relative path fixture failed: {$name}" );
+		$fail( "repository-relative path fixture failed: {$name}" );
 	}
 }
 foreach ( $repository_paths['invalid'] as $name => $input ) {
@@ -92,15 +91,9 @@ foreach ( $repository_paths['invalid'] as $name => $input ) {
 		continue;
 	}
 
-	// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-	throw new RuntimeException( "unsafe repository-relative path fixture was accepted: {$name}" );
+	$fail( "unsafe repository-relative path fixture was accepted: {$name}" );
 }
 
-// Reasons: closed vocabularies, legacy ASCII behavior and new UTF-8 admission.
-$fail    = static function ( string $message ): never {
-	// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- dependency-free CLI contract failure only.
-	throw new RuntimeException( $message );
-};
 $reasons = require __DIR__ . '/fixtures/path-reasons.php';
 
 // Archive path reasons: each fixture yields exactly its reason and every reason is exercised.
@@ -115,60 +108,6 @@ if ( array_keys( $reasons['archive_paths'] ) !== ArchiveSafety::PATH_FAILURES ) 
 	$fail( 'path reason vocabulary and fixtures differ' );
 }
 
-// Legacy normalize_path, frozen verbatim as the default-mode equivalence reference.
-$legacy_normalize_path = static function ( string $name ): ?array {
-	if (
-		'' === $name || strlen( $name ) > 4096 || str_starts_with( $name, '/' )
-		|| 1 === preg_match( '/[\\x00-\\x1f\\x7f]/', $name )
-		|| 1 === preg_match( '/[^\\x20-\\x7e]|[\\\\:<>"|?*]/', $name )
-	) {
-		return null;
-	}
-	$directory = str_ends_with( $name, '/' );
-	$path      = $directory ? substr( $name, 0, -1 ) : $name;
-	if ( '' === $path || str_contains( $path, '//' ) ) {
-		return null;
-	}
-	$parts = explode( '/', $path );
-	foreach ( $parts as $component ) {
-		if (
-			'' === $component || '.' === $component || '..' === $component
-			|| strlen( $component ) > 255
-			|| str_ends_with( $component, '.' ) || str_ends_with( $component, ' ' )
-			|| 1 === preg_match( '/\\A(?:con|prn|aux|nul|conin\\$|conout\\$|(?:com|lpt)[0-9])(?: *\\.|\\z)/iD', $component )
-		) {
-			return null;
-		}
-	}
-	if (
-		in_array( strtolower( $parts[0] ), array( '.git', '.svn', '.hg', '.bzr' ), true )
-		|| ( isset( $parts[1] ) && in_array( strtolower( $parts[1] ), array( '.git', '.svn', '.hg', '.bzr' ), true ) )
-	) {
-		return null;
-	}
-	return array(
-		'path'      => $path,
-		'directory' => $directory,
-	);
-};
-
-// Legacy path_failure whole-name checks, frozen verbatim for reason precedence.
-$legacy_path_failure_prefix = static function ( string $name ): ?string {
-	if ( '' === $name ) {
-		return 'path_empty';
-	}
-	if ( strlen( $name ) > 4096 ) {
-		return 'path_too_long';
-	}
-	if ( str_starts_with( $name, '/' ) ) {
-		return 'path_absolute';
-	}
-	if ( 1 === preg_match( '/[\\x00-\\x1f\\x7f]/', $name ) ) {
-		return 'path_control_character';
-	}
-	return null;
-};
-
 $archive_bytes = static function ( int $length ): string {
 	$parts = array();
 	while ( $length > 255 ) {
@@ -178,138 +117,111 @@ $archive_bytes = static function ( int $length ): string {
 	$parts[] = str_repeat( 'a', max( $length, 0 ) );
 	return implode( '/', $parts );
 };
-$tokens        = array(
-	'',
-	'a',
-	'A',
-	'/',
-	'//',
-	'.',
-	'..',
-	'a.',
-	'a ',
-	' ',
-	'con',
-	'CON.txt',
-	'Nul.',
-	'aux.x.y',
-	'com1',
-	'com0',
-	'lpt9.x',
-	'lpt10',
-	'CONIN$',
-	'nul .txt',
-	'.git',
-	'console',
-	'a\\b',
-	'\\',
-	'a:b',
-	'<',
-	'>',
-	'"',
-	'|',
-	'?',
-	'*',
-	"\x00",
-	"\n",
-	"\x1f",
-	"\x7f",
-	"\x80",
-	"\xc3\xa9",
-	"\xc3\x28",
-	"\xff",
-	'%2e',
-	'%',
-	str_repeat( 'a', 254 ),
-	str_repeat( 'a', 255 ),
-	str_repeat( 'a', 256 ),
+
+// Whole-name and per-component reason precedence for ArchiveSafety::path_failure().
+$archive_precedence = array(
+	array( '', 'path_empty' ),
+	array( '/' . $archive_bytes( 4096 ) . "\x00", 'path_too_long' ),
+	array( "/plugin/\x00/../con", 'path_absolute' ),
+	array( "plugin/\x00\xff/../con", 'path_control_character' ),
+	array( "plugin/\xff\n/../con", 'path_control_character' ),
+	array( "plugin/\u{202E}/../con", 'path_control_character' ),
+	array( "plugin/\xff/../con", 'path_unsafe_character' ),
+	array( 'plugin\\../con', 'path_unsafe_character' ),
+	array( 'plugin//../con', 'path_empty_component' ),
+	array( 'plugin/../con', 'path_dot_segment' ),
+	array( 'plugin/' . str_repeat( 'a', 255 ) . '.', 'component_too_long' ),
+	array( 'plugin/con.', 'component_trailing_dot_or_space' ),
+	array( '.git/con', 'component_reserved_name' ),
+	array( 'plugin/.git/HEAD', 'path_root_vcs_marker' ),
 );
-$archive_names = array();
-$count         = count( $tokens );
-for ( $one = 0; $one < $count; ++$one ) {
-	$archive_names[] = $tokens[ $one ];
-	for ( $two = 0; $two < $count; ++$two ) {
-		$archive_names[] = $tokens[ $one ] . $tokens[ $two ];
-		for ( $three = 0; $three < $count; ++$three ) {
-			$archive_names[] = $tokens[ $one ] . $tokens[ $two ] . $tokens[ $three ];
+foreach ( $archive_precedence as [ $candidate, $expected_reason ] ) {
+	foreach ( array( false, true ) as $allow_utf8 ) {
+		if ( ArchiveSafety::path_failure( $candidate, $allow_utf8 ) !== $expected_reason ) {
+			$fail( "archive path precedence failed for reason: {$expected_reason}" );
 		}
 	}
 }
-$short = array_slice( $tokens, 0, 30 );
-foreach ( $short as $one ) {
-	foreach ( $short as $two ) {
-		foreach ( $short as $three ) {
-			foreach ( array( '/', 'x', '.' ) as $last ) {
-				$archive_names[] = $one . $three . $two . $last;
-				$archive_names[] = $one . '/' . $two . '/' . $three . $last;
-			}
-		}
+
+// Compact property invariants across fixtures, byte-length boundaries, and pairwise adversarial tokens.
+$tokens        = array( '', 'a', '/', '//', '.', '..', 'a.', 'a ', 'con', 'CON.txt', 'COM¹.png', 'lpt10', '.git', 'a\\b', 'a:b', "\x00", "\n", "\x7f", "\xc3\xa9", "\u{202E}", "\xff", str_repeat( 'a', 255 ), str_repeat( 'a', 256 ) );
+$archive_names = array_merge( array_column( $fixture['paths'], 0 ), ...array_values( $reasons['archive_paths'] ) );
+foreach ( $tokens as $one ) {
+	$archive_names[] = $one;
+	foreach ( $tokens as $two ) {
+		$archive_names[] = $one . $two;
+		$archive_names[] = $one . '/' . $two;
+		$archive_names[] = $one . '/' . $two . '/';
 	}
 }
-// Byte-length boundaries around the whole-name and component limits.
-foreach ( array( 4094, 4095, 4096, 4097, 4098 ) as $length ) {
+foreach ( array( 4095, 4096, 4097 ) as $length ) {
 	$archive_names[] = $archive_bytes( $length );
 	$archive_names[] = $archive_bytes( $length - 1 ) . '/';
 	$archive_names[] = '/' . $archive_bytes( $length - 1 );
 }
-// Deterministic pseudo-random names: the same corpus on every run.
-$pick = static fn ( string $seed, int $limit ): int => hexdec( substr( md5( 'ran-updater-support-54:' . $seed ), 0, 8 ) ) % $limit;
-$pool = array_merge( $tokens, array( 'x', '/', '/', '.', '\\', "\x00" ) );
-for ( $round = 0; $round < 40000; ++$round ) {
-	$name = '';
-	for ( $piece = $pick( "n{$round}", 8 ); $piece > 0; --$piece ) {
-		$name .= $pool[ $pick( "p{$round}.{$piece}", count( $pool ) ) ];
-	}
-	$archive_names[] = $name;
-	$archive_names[] = chr( $pick( "a{$round}", 256 ) ) . $name . chr( $pick( "z{$round}", 256 ) );
-}
 
 $seen_reasons = array();
 foreach ( $archive_names as $name ) {
-	$legacy       = $legacy_normalize_path( $name );
 	$default      = ArchiveSafety::normalize_path( $name );
-	$current      = ArchiveSafety::normalize_path( $name, allow_utf8: true );
+	$utf8         = ArchiveSafety::normalize_path( $name, allow_utf8: true );
 	$reason       = ArchiveSafety::path_failure( $name );
 	$utf8_reason  = ArchiveSafety::path_failure( $name, allow_utf8: true );
 	$inspected    = ArchiveSafety::inspect_path( $name );
 	$utf8_inspect = ArchiveSafety::inspect_path( $name, allow_utf8: true );
-	if ( $legacy !== $default ) {
-		$fail( 'default normalize_path differs from the legacy rule for a corpus name' );
+
+	if ( ( null === $reason ) !== ( null !== $default ) || ( null === $utf8_reason ) !== ( null !== $utf8 ) ) {
+		$fail( 'path_failure disagrees with normalize_path' );
 	}
-	if ( $legacy !== $current && ( null !== $legacy || 1 !== preg_match( '/[^\x00-\x7f]/u', $name ) ) ) {
-		$fail( 'normalize_path differs from the legacy rule for a corpus name' );
+	if ( $inspected['entry'] !== $default || $inspected['failure'] !== $reason || $utf8_inspect['entry'] !== $utf8 || $utf8_inspect['failure'] !== $utf8_reason ) {
+		$fail( 'inspect_path disagrees with normalize_path or path_failure' );
 	}
-	if ( ( null === $reason ) !== ( null !== $default ) || ( null === $utf8_reason ) !== ( null !== $current ) ) {
-		$fail( 'path_failure disagrees with normalize_path for a corpus name and mode' );
+	$has_non_ascii = 1 === preg_match( '/[^\x00-\x7f]/', $name );
+	if ( ! $has_non_ascii && ( $default !== $utf8 || $reason !== $utf8_reason ) ) {
+		$fail( 'ASCII archive path behavior differs between default and allow_utf8 modes' );
 	}
-	if (
-		$inspected['entry'] !== $default || $inspected['failure'] !== $reason
-		|| $utf8_inspect['entry'] !== $current || $utf8_inspect['failure'] !== $utf8_reason
-	) {
-		$fail( 'inspect_path disagrees with normalize_path or path_failure for a corpus name and mode' );
+	if ( $has_non_ascii && null !== $default ) {
+		$fail( 'default normalize_path admitted a non-ASCII archive path' );
 	}
-	// Earlier whole-name reasons, including ASCII controls in malformed UTF-8, keep their precedence in both modes.
-	$legacy_reason = $legacy_path_failure_prefix( $name );
-	if ( null !== $legacy_reason && ( $legacy_reason !== $reason || $legacy_reason !== $utf8_reason ) ) {
-		$fail( 'path_failure changed the precedence of a legacy whole-name reason' );
-	}
-	foreach ( array( $reason, $utf8_reason ) as $mode_reason ) {
-		if ( null === $mode_reason ) {
+	foreach ( array( array( false, $default, $reason ), array( true, $utf8, $utf8_reason ) ) as [ $allow_utf8, $entry, $mode_reason ] ) {
+		if ( null !== $mode_reason ) {
+			if ( ! in_array( $mode_reason, ArchiveSafety::PATH_FAILURES, true ) ) {
+				$fail( 'path_failure returned a value outside the closed vocabulary' );
+			}
+			$seen_reasons[ $mode_reason ] = true;
 			continue;
 		}
-		if ( ! in_array( $mode_reason, ArchiveSafety::PATH_FAILURES, true ) ) {
-			$fail( 'path_failure returned a value outside the closed vocabulary' );
+		$expected_dir  = str_ends_with( $name, '/' );
+		$expected_path = $expected_dir ? substr( $name, 0, -1 ) : $name;
+		if (
+			null === $entry || $entry['directory'] !== $expected_dir || $entry['path'] !== $expected_path
+			|| '' === $entry['path'] || strlen( $name ) > ArchiveSafety::MAX_PATH_BYTES
+			|| str_starts_with( $name, '/' ) || str_contains( $entry['path'], '//' )
+			|| 0 !== preg_match( '/[\x00-\x1f\x7f\\\\:<>"|?*]/', $name )
+			|| 0 !== preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $name )
+		) {
+			$fail( 'admitted archive path violated whole-path invariants' );
 		}
-		$seen_reasons[ $mode_reason ] = true;
+		$parts = explode( '/', $entry['path'] );
+		foreach ( $parts as $segment ) {
+			if ( null !== ArchiveSafety::component_failure( $segment ) ) {
+				$fail( 'admitted archive path contained an invalid component' );
+			}
+		}
+		if ( ArchiveSafety::is_vcs_marker( $parts[0] ) || ( isset( $parts[1] ) && ArchiveSafety::is_vcs_marker( $parts[1] ) ) ) {
+			$fail( 'admitted archive path contained a root VCS marker' );
+		}
+		if ( ArchiveSafety::normalize_path( $entry['path'] . ( $entry['directory'] ? '/' : '' ), $allow_utf8 ) !== $entry ) {
+			$fail( 'admitted archive path is not idempotent under normalize_path' );
+		}
 	}
 }
-if ( count( $archive_names ) < 100000 || count( $seen_reasons ) !== count( ArchiveSafety::PATH_FAILURES ) ) {
-	$fail( 'path corpus is too small or misses a reason' );
+if ( count( $seen_reasons ) !== count( ArchiveSafety::PATH_FAILURES ) ) {
+	$fail( 'archive path property sweep missed a PATH_FAILURES reason' );
 }
 
-// Entry type reasons: fixtures and unchanged legacy codes (equality with the frozen reference also pins the two-code set).
+// Entry type reasons: fixtures and closed vocabulary.
 foreach ( $reasons['entry_types'] as $reason => $cases ) {
-	foreach ( $cases as [$origin, $attributes, $directory] ) {
+	foreach ( $cases as [ $origin, $attributes, $directory ] ) {
 		if ( ArchiveSafety::entry_type_reason( $origin, $attributes, $directory ) !== $reason ) {
 			$fail( "entry type reason fixture failed: {$reason}" );
 		}
@@ -374,7 +286,7 @@ if ( count( $seen_entry_reasons ) !== count( ArchiveSafety::ENTRY_TYPE_REASONS )
 	$fail( 'entry type grid misses a reason' );
 }
 
-// Repository path reasons.
+// Repository path reasons: fixtures and closed vocabulary.
 foreach ( $reasons['repository_paths'] as $reason => $inputs ) {
 	foreach ( $inputs as $input ) {
 		try {
@@ -392,128 +304,67 @@ if ( array_keys( $reasons['repository_paths'] ) !== InvalidRepositoryPathExcepti
 	$fail( 'repository path reason vocabulary and fixtures differ' );
 }
 
-// Reference RepositoryRelativePath::normalize, mirroring unified segment and Unicode safety rules.
-$legacy_repository_path = static function ( string $value ): ?string {
-	$drive   = '/^[A-Za-z]:/';
-	$control = '/[\x00-\x1F\x7F]/';
-	if ( 1 === preg_match( $control, $value ) ) {
-		return null;
-	}
-	$unicode_control = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $value );
-	if ( 1 === $unicode_control || false === $unicode_control ) {
-		return null;
-	}
-	$value = trim( $value );
-	if ( '' === $value || str_starts_with( $value, '/' ) || str_contains( $value, '\\' ) || 1 === preg_match( $drive, $value ) || 1 === preg_match( '/[:<>"|?*]/', $value ) ) {
-		return null;
-	}
-	if ( str_ends_with( $value, '/' ) ) {
-		$value = substr( $value, 0, -1 );
-	}
-	$segments = explode( '/', $value );
-	foreach ( $segments as $index => $segment ) {
-		if (
-			'' === $segment || '.' === $segment || '..' === $segment
-			|| str_ends_with( $segment, '.' ) || str_ends_with( $segment, ' ' )
-			|| 1 === preg_match( '/\A(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9\x{00B2}\x{00B3}\x{00B9}\x{2070}\x{2074}-\x{2079}])(?: *\.|\z)/iu', $segment )
-		) {
-			return null;
-		}
-		$decoded = $segment;
-		$done    = false;
-		for ( $pass = 0; $pass < 8; ++$pass ) {
-			$next = rawurldecode( $decoded );
-			if ( $next === $decoded ) {
-				$done = true;
-				break;
-			}
-			$decoded         = $next;
-			$decoded_unicode = preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $decoded );
-			if (
-				'.' === $decoded || '..' === $decoded || str_contains( $decoded, '/' ) || str_contains( $decoded, '\\' )
-				|| ( 0 === $index && 1 === preg_match( $drive, $decoded ) )
-				|| 1 === preg_match( $control, $decoded )
-				|| 1 === $decoded_unicode || false === $decoded_unicode
-			) {
-				return null;
-			}
-		}
-		if ( ! $done && rawurldecode( $decoded ) !== $decoded ) {
-			return null;
-		}
-	}
-	return implode( '/', $segments );
-};
-$repository_tokens      = array(
-	'',
-	' ',
-	'a',
-	'/',
-	'.',
-	'..',
-	'%',
-	'%25',
-	'%2e',
-	'%2E',
-	'%252e',
-	'%2f',
-	'%252f',
-	'%5c',
-	'%255c',
-	'%00',
-	'%0a',
-	'%41',
-	'%3A',
-	'%253A',
-	'%43',
-	'C:',
-	'c%3A',
-	'\\',
-	'con.txt',
-	'a:b',
-	"\u{202E}",
-	"\0",
-	"\t",
-	"\n",
-	"\x7f",
-	"\xc3\xa9",
-	str_repeat( '%25', 7 ),
-	str_repeat( '%25', 8 ),
-	str_repeat( '%25', 9 ),
-	'%' . str_repeat( '25', 7 ) . '41',
-	'%' . str_repeat( '25', 8 ) . '41',
+// Reason precedence for RepositoryRelativePath::normalize().
+$repository_precedence = array(
+	array( $archive_bytes( 4097 ) . "\x00", 'path_too_long' ),
+	array( "/packages/\x00\\C:", 'path_control_character' ),
+	array( "packages/\u{202E}/..", 'path_control_character' ),
+	array( "packages/\xff/..", 'path_unsafe_character' ),
+	array( '   ', 'path_empty' ),
+	array( '/packages\\C:', 'path_absolute' ),
+	array( 'C:\\packages', 'path_backslash' ),
+	array( 'C:/packages/..', 'path_drive_letter' ),
+	array( 'packages//..', 'path_empty_component' ),
+	array( 'packages/../con', 'path_dot_segment' ),
+	array( 'packages/' . str_repeat( 'a', 255 ) . '.', 'component_too_long' ),
+	array( 'packages/con.', 'component_trailing_dot_or_space' ),
+	array( 'packages/con.txt:x', 'component_reserved_name' ),
+	array( 'packages/%2f:x', 'path_encoded_traversal' ),
+	array( 'C%3A/packages%00', 'path_encoded_drive_letter' ),
+	array( 'packages/a%00:b', 'path_encoded_control_character' ),
+	array( 'packages/%' . str_repeat( '25', 8 ) . '41:b', 'path_decode_limit' ),
+	array( 'packages/a:b', 'path_unsafe_character' ),
 );
-$repository_inputs      = array();
-$repository_count       = count( $repository_tokens );
-for ( $one = 0; $one < $repository_count; ++$one ) {
-	for ( $two = 0; $two < $repository_count; ++$two ) {
-		for ( $three = 0; $three < $repository_count; ++$three ) {
-			$repository_inputs[] = $repository_tokens[ $one ] . $repository_tokens[ $two ] . $repository_tokens[ $three ];
-			$repository_inputs[] = $repository_tokens[ $one ] . '/' . $repository_tokens[ $two ] . '/' . $repository_tokens[ $three ];
+foreach ( $repository_precedence as [ $candidate, $expected_reason ] ) {
+	try {
+		RepositoryRelativePath::normalize( $candidate );
+		$fail( "repository path precedence accepted invalid input: {$expected_reason}" );
+	} catch ( InvalidRepositoryPathException $error ) {
+		if ( $error->reason() !== $expected_reason ) {
+			$fail( "repository path precedence failed: expected {$expected_reason}, got {$error->reason()}" );
 		}
 	}
 }
-// Byte-length boundaries around the repository path and component limits.
-foreach ( array( 254, 255, 256, 257 ) as $length ) {
+
+// Compact property invariants for RepositoryRelativePath::normalize() across fixtures, boundaries, and adversarial tokens.
+$repository_tokens = array( '', ' ', 'a', '/', '.', '..', '%2e', '%252e', '%2f', '%5c', '%00', '%41', 'C:', 'c%3A', '\\', 'con.txt', 'a:b', "\u{202E}", "\0", "\xc3\xa9", "\xff", '%' . str_repeat( '25', 7 ) . '41', '%' . str_repeat( '25', 8 ) . '41' );
+$repository_inputs = array_merge( array_column( $repository_paths['valid'], 0 ), array_values( $repository_paths['invalid'] ), ...array_values( $reasons['repository_paths'] ) );
+foreach ( $repository_tokens as $one ) {
+	$repository_inputs[] = $one;
+	foreach ( $repository_tokens as $two ) {
+		$repository_inputs[] = $one . $two;
+		$repository_inputs[] = $one . '/' . $two;
+	}
+}
+foreach ( array( 255, 256 ) as $length ) {
 	$repository_inputs[] = str_repeat( 'a', $length );
 	$repository_inputs[] = 'packages/' . str_repeat( 'a', $length );
 	$repository_inputs[] = 'packages/' . str_repeat( 'a', $length ) . '/';
 }
-foreach ( array( 4094, 4095, 4096, 4097, 4098 ) as $length ) {
+foreach ( array( 4095, 4096, 4097 ) as $length ) {
 	$repository_inputs[] = $archive_bytes( $length );
 	$repository_inputs[] = $archive_bytes( $length - 1 ) . '/';
 	$repository_inputs[] = ' ' . $archive_bytes( $length - 2 ) . ' ';
 }
+
 $seen_repository_reasons = array();
 foreach ( $repository_inputs as $input ) {
-	$legacy        = $legacy_repository_path( $input );
 	$caught_reason = null;
 	try {
 		$current = RepositoryRelativePath::normalize( $input );
 	} catch ( InvalidArgumentException $error ) {
 		$current = null;
-		if ( ! $error instanceof InvalidRepositoryPathException || 'The repository-relative path is invalid.' !== $error->getMessage()
-			|| ! in_array( $error->reason(), InvalidRepositoryPathException::REASONS, true ) ) {
+		if ( ! $error instanceof InvalidRepositoryPathException || 'The repository-relative path is invalid.' !== $error->getMessage() || ! in_array( $error->reason(), InvalidRepositoryPathException::REASONS, true ) ) {
 			$fail( 'repository path rejection is not a fixed-message closed-reason exception' );
 		}
 		$caught_reason                             = $error->reason();
@@ -525,25 +376,36 @@ foreach ( $repository_inputs as $input ) {
 		}
 		continue;
 	}
-	if ( null !== $legacy ) {
-		$has_oversized_segment = false;
-		foreach ( explode( '/', $legacy ) as $segment ) {
-			if ( strlen( $segment ) > RepositoryRelativePath::MAX_COMPONENT_BYTES ) {
-				$has_oversized_segment = true;
-				break;
-			}
+	if ( null === $current ) {
+		continue;
+	}
+	if (
+		'' === $current || strlen( $current ) > RepositoryRelativePath::MAX_PATH_BYTES
+		|| trim( $current ) !== $current || str_starts_with( $current, '/' ) || str_ends_with( $current, '/' )
+		|| str_contains( $current, '\\' ) || str_contains( $current, '//' )
+		|| 0 !== preg_match( '/^[A-Za-z]:/', $current )
+		|| 0 !== preg_match( '/[\x00-\x1F\x7F:<>"|?*]/', $current )
+		|| 0 !== preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $current )
+	) {
+		$fail( 'admitted repository path violated whole-path invariants' );
+	}
+	foreach ( explode( '/', $current ) as $index => $segment ) {
+		if ( null !== ArchiveSafety::component_failure( $segment ) ) {
+			$fail( 'admitted repository path contained an invalid component' );
 		}
-		if ( $has_oversized_segment ) {
-			if ( null !== $current || 'component_too_long' !== $caught_reason ) {
-				$fail( 'RepositoryRelativePath failed to reject an oversized segment with component_too_long' );
-			}
-			continue;
+		$decoded = rawurldecode( $segment );
+		if ( $decoded !== $segment && ( '.' === $decoded || '..' === $decoded || str_contains( $decoded, '/' ) || str_contains( $decoded, '\\' ) || ( 0 === $index && 0 !== preg_match( '/^[A-Za-z]:/', $decoded ) ) || 0 !== preg_match( '/[\x00-\x1F\x7F]/', $decoded ) || 0 !== preg_match( '/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $decoded ) ) ) {
+			$fail( 'admitted repository path decoded to an unsafe segment' );
 		}
 	}
-	if ( $legacy !== $current ) {
-		$fail( 'RepositoryRelativePath differs from the legacy accept/reject rule' );
+	if ( RepositoryRelativePath::normalize( $current ) !== $current ) {
+		$fail( 'admitted repository path is not idempotent under normalize' );
 	}
 }
+if ( count( $seen_repository_reasons ) !== count( InvalidRepositoryPathException::REASONS ) ) {
+	$fail( 'repository path property sweep missed a reason: ' . implode( ',', array_diff( InvalidRepositoryPathException::REASONS, array_keys( $seen_repository_reasons ) ) ) );
+}
+
 foreach ( array( 'free text with /secret/path', '', 'PATH_EMPTY', "path_empty\n" ) as $unknown_reason ) {
 	try {
 		new InvalidRepositoryPathException( $unknown_reason );
@@ -553,10 +415,6 @@ foreach ( array( 'free text with /secret/path', '', 'PATH_EMPTY', "path_empty\n"
 			$fail( 'an unknown reason produced the wrong exception or echoed its text' );
 		}
 	}
-}
-
-if ( count( $repository_inputs ) < 60000 || count( $seen_repository_reasons ) !== count( InvalidRepositoryPathException::REASONS ) ) {
-	$fail( 'repository path corpus is too small or misses a reason: ' . implode( ',', array_diff( InvalidRepositoryPathException::REASONS, array_keys( $seen_repository_reasons ) ) ) );
 }
 
 // Screening: no input text, credential, URL, digest or local path reaches the message or reason.

@@ -1,4 +1,9 @@
 <?php
+/**
+ * Unit tests for ArchiveSafety policy, path, metadata, and collision contracts.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
@@ -7,8 +12,12 @@ namespace RAN\UpdaterSupport\V1\Tests;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\ArchiveSafety;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use ZipArchive;
 
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
+
+/** Verifies ArchiveSafety count, size, UTF-8, metadata, collision, and CHECKCONS rules. */
 final class ArchivePolicyTest extends TestCase {
 
 	public function test_count_and_dynamic_budget_boundaries(): void {
@@ -168,9 +177,8 @@ final class ArchivePolicyTest extends TestCase {
 		if ( ! class_exists( ZipArchive::class ) ) {
 			self::markTestSkipped( 'The optional ZIP extension is unavailable.' );
 		}
-		$path = tempnam( sys_get_temp_dir(), 'ran-policy-' );
-		self::assertIsString( $path );
-		$zip = new ZipArchive();
+		$path = TempFixtureHelper::create_file( 'ran-policy-' );
+		$zip  = new ZipArchive();
 		try {
 			self::assertTrue( $zip->open( $path, ZipArchive::OVERWRITE ) );
 			self::assertTrue( $zip->addFromString( 'plugin/画像.svg', '<svg/>' ) );
@@ -188,8 +196,7 @@ final class ArchivePolicyTest extends TestCase {
 				$zip->close();
 			}
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the plain temporary ZIP fixture.
-			unlink( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
@@ -197,9 +204,8 @@ final class ArchivePolicyTest extends TestCase {
 		if ( ! class_exists( ZipArchive::class ) ) {
 			self::markTestSkipped( 'The optional ZIP extension is unavailable.' );
 		}
-		$path = tempnam( sys_get_temp_dir(), 'ran-origin-' );
-		self::assertIsString( $path );
-		$zip = new ZipArchive();
+		$path = TempFixtureHelper::create_file( 'ran-origin-' );
+		$zip  = new ZipArchive();
 		try {
 			self::assertTrue( $zip->open( $path, ZipArchive::OVERWRITE ) );
 			self::assertTrue( $zip->addEmptyDir( 'macos-dir' ) );
@@ -236,8 +242,7 @@ final class ArchivePolicyTest extends TestCase {
 				$zip->close();
 			}
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the plain temporary ZIP fixture.
-			unlink( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
@@ -432,12 +437,10 @@ final class ArchivePolicyTest extends TestCase {
 		}
 		$fixture = require dirname( __DIR__ ) . '/fixtures/archive-safety.php';
 		$case    = $fixture['polyglot_zip'];
-		$path    = tempnam( sys_get_temp_dir(), 'ran-polyglot-' );
-		self::assertIsString( $path );
+		$path    = TempFixtureHelper::create_file( 'ran-polyglot-' );
 
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write temporary ZIP fixture for CHECKCONS contract test.
-			self::assertNotFalse( file_put_contents( $path, $case['bytes'] ) );
+			TempFixtureHelper::write_file( $path, $case['bytes'] );
 
 			$zip = new ZipArchive();
 			self::assertTrue( $zip->open( $path, ZipArchive::RDONLY ) );
@@ -453,22 +456,7 @@ final class ArchivePolicyTest extends TestCase {
 			self::assertSame( 'component_reserved_name', ArchiveSafety::path_failure( $case['local_name'] ) );
 			self::assertSame( ZipArchive::ER_INCONS, $zip->open( $path, ZipArchive::CHECKCONS | ZipArchive::RDONLY ) );
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the plain temporary ZIP fixture.
-			unlink( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
-	}
-
-	public function test_gitattributes_excludes_tests_and_docs_from_dist_exports(): void {
-		$root = dirname( __DIR__, 2 );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect repository export rules.
-		$attributes = file_get_contents( $root . '/.gitattributes' );
-		self::assertIsString( $attributes );
-		foreach ( array(
-			'/docs export-ignore',
-			'/tests export-ignore',
-		) as $rule ) {
-			self::assertStringContainsString( $rule, $attributes );
-		}
-		self::assertStringNotContainsString( '-export-ignore', $attributes );
 	}
 }

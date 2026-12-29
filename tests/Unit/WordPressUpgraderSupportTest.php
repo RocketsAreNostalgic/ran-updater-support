@@ -1,19 +1,23 @@
 <?php
+/**
+ * Unit tests for WordPressUpgraderSupport maintenance, backup, hook, and output-buffer helpers.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests\Unit
+ */
 
 declare(strict_types=1);
 
 namespace RAN\UpdaterSupport\V1\Tests\Unit;
 
-use FilesystemIterator;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\Tests\Fixtures\FakeTempBackupUpgrader;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
-use RecursiveDirectoryIterator;
-use RecursiveIteratorIterator;
-use SplFileInfo;
 use stdClass;
+
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
 
 /** Verifies shared WordPress WP_Upgrader lifecycle helpers without WordPress runtime stubs. */
 final class WordPressUpgraderSupportTest extends TestCase {
@@ -22,39 +26,12 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function setUp(): void {
-		$this->temp_root = rtrim( sys_get_temp_dir(), '/\\' ) . '/ran-updater-support-upgrader-' . bin2hex( random_bytes( 8 ) );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated temp fixture directory.
-		self::assertTrue( mkdir( $this->temp_root, 0700, true ) );
+		$this->temp_root = TempFixtureHelper::create_dir( 'ran-updater-support-upgrader-' );
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit requires this inherited lifecycle method name.
 	protected function tearDown(): void {
-		if ( '' === $this->temp_root || ! is_dir( $this->temp_root ) ) {
-			return;
-		}
-		$iterator = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator( $this->temp_root, FilesystemIterator::SKIP_DOTS ),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ( $iterator as $entry ) {
-			if ( ! $entry instanceof SplFileInfo ) {
-				continue;
-			}
-			$path = $entry->getPathname();
-			if ( is_link( $path ) || ! is_dir( $path ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Ensure unreadable test fixtures can be removed.
-				@chmod( $path, 0600 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp fixture file.
-				@unlink( $path );
-			} else {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod, WordPress.PHP.NoSilencedErrors.Discouraged -- Ensure temp fixture directories can be removed.
-				@chmod( $path, 0700 );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp fixture directory.
-				@rmdir( $path );
-			}
-		}
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- Clean up isolated temp fixture root.
-		@rmdir( $this->temp_root );
+		TempFixtureHelper::remove_path( $this->temp_root );
 	}
 
 	public function test_is_maintenance_active_honors_expiry_and_fails_closed_on_invalid_markers(): void {
@@ -68,13 +45,13 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		}
 
 		// Active at 599s, expired at 600s, active for future timestamps, and supports optional closing tag.
-		self::write_file( $path, '<?php $upgrading = ' . ( $now - 599 ) . '; ?>' );
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $now - 599 ) . '; ?>' );
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $path, $now ) );
 
-		self::write_file( $path, '<?php $upgrading = ' . ( $now - 600 ) . ";\n" );
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $now - 600 ) . ";\n" );
 		self::assertFalse( WordPressUpgraderSupport::is_maintenance_active( $path, $now ) );
 
-		self::write_file( $path, '<?php $upgrading = ' . ( $now + 30 ) . '; ?>' );
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $now + 30 ) . '; ?>' );
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $path, $now ) );
 
 		// Malformed, zero, negative, overflowing, and oversized (>512 bytes) markers fail closed.
@@ -86,7 +63,7 @@ final class WordPressUpgraderSupportTest extends TestCase {
 			'<?php $upgrading = ' . ( $now - 700 ) . '; echo "extra"; ?>',
 			'<?php $upgrading = ' . ( $now - 700 ) . ';' . str_repeat( ' ', 500 ),
 		) as $bad_marker ) {
-			self::write_file( $path, $bad_marker );
+			TempFixtureHelper::write_file( $path, $bad_marker );
 			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $path, $now ) );
 		}
 
@@ -97,7 +74,7 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $dir_marker, $now ) );
 
 		$expired_target = $this->temp_root . '/expired-target';
-		self::write_file( $expired_target, '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
+		TempFixtureHelper::write_file( $expired_target, '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
 		$live_link = $this->temp_root . '/live-link';
 		self::assertTrue( symlink( $expired_target, $live_link ) );
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $live_link, $now ) );
@@ -109,7 +86,7 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		// Unreadable regular .maintenance file and unsearchable parent directory fail closed as active (when not running as root).
 		if ( ! function_exists( 'posix_geteuid' ) || 0 !== posix_geteuid() ) {
 			$unreadable = $this->temp_root . '/unreadable-maintenance';
-			self::write_file( $unreadable, '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
+			TempFixtureHelper::write_file( $unreadable, '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Model an unreadable .maintenance file.
 			self::assertTrue( chmod( $unreadable, 0000 ) );
 			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $unreadable, $now ) );
@@ -117,16 +94,11 @@ final class WordPressUpgraderSupportTest extends TestCase {
 			$locked_dir = $this->temp_root . '/locked-parent';
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create parent directory for unsearchable-parent fail-closed test.
 			self::assertTrue( mkdir( $locked_dir, 0700 ) );
-			self::write_file( $locked_dir . '/.maintenance', '<?php $upgrading = ' . ( $now - 10 ) . '; ?>' );
+			TempFixtureHelper::write_file( $locked_dir . '/.maintenance', '<?php $upgrading = ' . ( $now - 10 ) . '; ?>' );
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Make parent directory unsearchable so absence cannot be verified.
 			self::assertTrue( chmod( $locked_dir, 0000 ) );
-			try {
-				self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/.maintenance', $now ) );
-				self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/absent', $now ) );
-			} finally {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore parent directory permissions for teardown.
-				chmod( $locked_dir, 0700 );
-			}
+			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/.maintenance', $now ) );
+			self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( $locked_dir . '/absent', $now ) );
 		}
 
 		// Missing parent directory fails closed because absence cannot be confirmed.
@@ -148,12 +120,12 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		$blocked = $this->temp_root . '/blocked';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create isolated open_basedir test directories.
 		self::assertTrue( mkdir( $allowed, 0700 ) && mkdir( $blocked, 0700 ) );
-		self::write_file( $blocked . '/.maintenance', '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
+		TempFixtureHelper::write_file( $blocked . '/.maintenance', '<?php $upgrading = ' . ( $now - 700 ) . '; ?>' );
 
 		$allowed_real = realpath( $allowed );
 		$basedir      = ( is_string( $allowed_real ) ? $allowed_real : $allowed ) . PATH_SEPARATOR . dirname( __DIR__, 2 );
-		$probe        = self::run_php_probe(
-			array( '-d', 'display_errors=1', '-d', 'open_basedir=' . $basedir, dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php', '--maintenance', $blocked . '/.maintenance', $blocked . '/missing', $allowed . '/absent' )
+		$probe        = TempFixtureHelper::run_process(
+			array( PHP_BINARY, '-d', 'display_errors=1', '-d', 'open_basedir=' . $basedir, dirname( __DIR__ ) . '/fixtures/open-basedir-probe.php', '--maintenance', $blocked . '/.maintenance', $blocked . '/missing', $allowed . '/absent' )
 		);
 		self::assertSame( 0, $probe['exit'], $probe['stderr'] );
 		self::assertSame( '', $probe['stderr'] );
@@ -172,10 +144,10 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		define( 'ABSPATH', $this->temp_root . '/' );
 		self::assertFalse( WordPressUpgraderSupport::is_maintenance_active( null, $now ) );
 
-		self::write_file( $this->temp_root . '/.maintenance', '<?php $upgrading = ' . ( $now - 10 ) . '; ?>' );
+		TempFixtureHelper::write_file( $this->temp_root . '/.maintenance', '<?php $upgrading = ' . ( $now - 10 ) . '; ?>' );
 		self::assertTrue( WordPressUpgraderSupport::is_maintenance_active( null, $now ) );
 
-		self::write_file( $this->temp_root . '/.maintenance', '<?php $upgrading = ' . ( $now - 600 ) . '; ?>' );
+		TempFixtureHelper::write_file( $this->temp_root . '/.maintenance', '<?php $upgrading = ' . ( $now - 600 ) . '; ?>' );
 		self::assertFalse( WordPressUpgraderSupport::is_maintenance_active( null, $now ) );
 	}
 
@@ -184,7 +156,7 @@ final class WordPressUpgraderSupportTest extends TestCase {
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Create real directory fixture.
 		self::assertTrue( mkdir( $real_dir, 0700 ) );
 		$file = $this->temp_root . '/regular.php';
-		self::write_file( $file, '<?php' );
+		TempFixtureHelper::write_file( $file, '<?php' );
 		$link = $this->temp_root . '/plugin-link';
 		self::assertTrue( symlink( $real_dir, $link ) );
 
@@ -408,48 +380,12 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 	public function test_clean_output_buffers_stops_cleanly_before_non_removable_buffer(): void {
 		$report = $this->temp_root . '/ob-probe.txt';
-		$probe  = self::run_php_probe( array( dirname( __DIR__ ) . '/fixtures/non-removable-ob-probe.php', $report ) );
+		$probe  = TempFixtureHelper::run_process( array( PHP_BINARY, dirname( __DIR__ ) . '/fixtures/non-removable-ob-probe.php', $report ) );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read local probe summary written by child process.
 		$summary = is_file( $report ) ? trim( (string) file_get_contents( $report ) ) : '';
 
 		self::assertSame( 0, $probe['exit'] );
 		self::assertSame( '1,1,0', $summary );
-	}
-
-	/**
-	 * @param list<string> $args
-	 * @return array{exit:int,stdout:string,stderr:string}
-	 */
-	private static function run_php_probe( array $args ): array {
-		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolate maintained PHP probe fixtures in child subprocesses.
-		$process = proc_open(
-			array_merge( array( PHP_BINARY ), $args ),
-			array(
-				0 => array( 'pipe', 'r' ),
-				1 => array( 'pipe', 'w' ),
-				2 => array( 'pipe', 'w' ),
-			),
-			$pipes
-		);
-		self::assertIsResource( $process );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdin pipe.
-		fclose( $pipes[0] );
-		$stdout = (string) stream_get_contents( $pipes[1] );
-		$stderr = (string) stream_get_contents( $pipes[2] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stdout pipe.
-		fclose( $pipes[1] );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close child stderr pipe.
-		fclose( $pipes[2] );
-		return array(
-			'exit'   => proc_close( $process ),
-			'stdout' => $stdout,
-			'stderr' => $stderr,
-		);
-	}
-
-	private static function write_file( string $path, string $contents ): void {
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write isolated temp test fixture.
-		self::assertNotFalse( file_put_contents( $path, $contents ) );
 	}
 
 	/** @return array<string, string> */

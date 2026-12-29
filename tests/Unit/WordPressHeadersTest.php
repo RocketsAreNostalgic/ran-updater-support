@@ -1,17 +1,25 @@
 <?php
+/**
+ * Unit tests for WordPressHeaders parsing, bounded local reads, and duplicate detection.
+ *
+ * @package RAN\UpdaterSupport\V1\Tests
+ */
 
 declare(strict_types=1);
 
 namespace RAN\UpdaterSupport\V1\Tests;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RAN\UpdaterSupport\V1\RegularFileStat;
+use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RuntimeException;
 
+require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
+
+/** Verifies WordPressHeaders parsing fidelity, bounded file reads, and handle cleanup. */
 final class WordPressHeadersTest extends TestCase {
 
 	// Observations and overrides for the isolated native I/O probes.
@@ -136,8 +144,7 @@ final class WordPressHeadersTest extends TestCase {
 	}
 
 	public function test_reads_the_current_local_header_within_the_byte_window(): void {
-		$path = tempnam( sys_get_temp_dir(), 'ran-header-' );
-		self::assertIsString( $path );
+		$path   = TempFixtureHelper::create_file( 'ran-header-' );
 		$link   = $path . '-symlink';
 		$fifo   = $path . '-fifo';
 		$labels = array(
@@ -146,8 +153,7 @@ final class WordPressHeadersTest extends TestCase {
 		);
 		try {
 			self::assertSame( array(), WordPressHeaders::read( $path, $labels ) );
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Write a local installed-header fixture.
-			file_put_contents( $path, "/* Theme Name: Café */\nVersion: 0\n" . str_repeat( ' ', 8192 ) . "\nVersion: 1" );
+			TempFixtureHelper::write_file( $path, "/* Theme Name: Café */\nVersion: 0\n" . str_repeat( ' ', 8192 ) . "\nVersion: 1" );
 			self::assertSame(
 				array(
 					'Name'    => array( 'Café' ),
@@ -166,56 +172,59 @@ final class WordPressHeadersTest extends TestCase {
 				self::assertNull( WordPressHeaders::read( $fifo, $labels ) );
 			}
 		} finally {
-			$this->remove_fixtures( $path, $link, $fifo );
+			TempFixtureHelper::remove_path( $path, $link, $fifo );
 		}
 		self::assertNull( WordPressHeaders::read( $path, $labels ) );
 	}
 
-	/** @return array<string, array{bool, bool, int, list<int>, bool}> */
-	public static function handle_cases(): array {
-		return array(
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_read_opens_bounded_handle_and_closes_on_every_exit(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/header-read.php';
+
+		$cases = array(
 			'readable regular file' => array( false, false, 1, array( WordPressHeaders::MAX_BYTES ), true ),
 			'open fails'            => array( true, false, 0, array(), false ),
 			'read fails'            => array( false, true, 1, array( WordPressHeaders::MAX_BYTES ), false ),
 		);
-	}
 
-	/** @param list<int> $lengths Expected read requests. */
-	#[DataProvider( 'handle_cases' )]
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_read_opens_bounded_handle_and_closes_on_every_exit( bool $fail_open, bool $fail_read, int $opened_handles, array $lengths, bool $returns_headers ): void {
-		require_once dirname( __DIR__ ) . '/fixtures/header-read.php';
-
-		$path = tempnam( sys_get_temp_dir(), 'ran-header-' );
-		self::assertIsString( $path );
-		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the native header fixture.
-			self::assertSame( 10, file_put_contents( $path, 'Version: 1' ) );
+		foreach ( $cases as $label => [ $fail_open, $fail_read, $opened_handles, $lengths, $returns_headers ] ) {
+			self::$handles   = array();
+			self::$modes     = array();
+			self::$lengths   = array();
 			self::$fail_open = $fail_open;
 			self::$fail_read = $fail_read;
 
-			self::assertSame(
-				$returns_headers ? array( 'Version' => array( '1' ) ) : null,
-				WordPressHeaders::read( $path, array( 'Version' => 'Version' ) )
-			);
-			self::assertSame( array( 'rb' ), self::$modes );
-			self::assertCount( $opened_handles, self::$handles );
-			foreach ( self::$handles as $handle ) {
-				self::assertFalse( is_resource( $handle ) );
+			$path = TempFixtureHelper::create_file( 'ran-header-' );
+			try {
+				TempFixtureHelper::write_file( $path, 'Version: 1' );
+
+				self::assertSame(
+					$returns_headers ? array( 'Version' => array( '1' ) ) : null,
+					WordPressHeaders::read( $path, array( 'Version' => 'Version' ) ),
+					$label
+				);
+				self::assertSame( array( 'rb' ), self::$modes, $label );
+				self::assertCount( $opened_handles, self::$handles, $label );
+				foreach ( self::$handles as $handle ) {
+					self::assertFalse( is_resource( $handle ), $label );
+				}
+				self::assertSame( $lengths, self::$lengths, $label );
+			} finally {
+				self::$handles   = array();
+				self::$modes     = array();
+				self::$lengths   = array();
+				self::$fail_open = false;
+				self::$fail_read = false;
+				TempFixtureHelper::remove_path( $path );
 			}
-			self::assertSame( $lengths, self::$lengths );
-		} finally {
-			$this->remove_fixtures( $path );
 		}
 	}
 
 	public function test_read_needs_no_write_access_and_keeps_file_times(): void {
-		$path = tempnam( sys_get_temp_dir(), 'ran-header-' );
-		self::assertIsString( $path );
+		$path = TempFixtureHelper::create_file( 'ran-header-' );
 		try {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Seed the native header fixture.
-			self::assertSame( 10, file_put_contents( $path, 'Version: 1' ) );
+			TempFixtureHelper::write_file( $path, 'Version: 1' );
 			foreach ( array( 0644, 0444 ) as $mode ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set the local fixture permissions under test.
 				self::assertTrue( chmod( $path, $mode ) );
@@ -226,9 +235,7 @@ final class WordPressHeadersTest extends TestCase {
 				self::assertSame( $before, RegularFileStat::read( $path ) );
 			}
 		} finally {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Restore owner write access before removing the local fixture.
-			chmod( $path, 0600 );
-			$this->remove_fixtures( $path );
+			TempFixtureHelper::remove_path( $path );
 		}
 	}
 
@@ -293,14 +300,5 @@ final class WordPressHeadersTest extends TestCase {
 			),
 			WordPressHeaders::parse( $source, $labels )
 		);
-	}
-
-	private function remove_fixtures( string ...$fixtures ): void {
-		foreach ( $fixtures as $fixture ) {
-			if ( is_link( $fixture ) || file_exists( $fixture ) ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove only the local test fixtures.
-				unlink( $fixture );
-			}
-		}
 	}
 }
