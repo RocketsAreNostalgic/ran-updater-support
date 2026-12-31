@@ -250,7 +250,7 @@ $expected_entry_type_reason = static function ( ?int $origin_os, ?int $attribute
 	if ( 0 !== ( $flags & 0x08 ) ) {
 		return 'entry_volume_label';
 	}
-	if ( 10 === $origin_os && 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
+	if ( 0 !== ( $attributes & ( 0x0040 | 0x0400 ) ) ) {
 		return 'entry_type_special';
 	}
 	return 0 === $flags || ( 0 !== ( $flags & 0x10 ) ) === $directory ? null : 'entry_type_mismatch';

@@ -17,8 +17,8 @@ return array(
 	'namespace' => 'RAN\\UpdaterSupport\\V1',
 	'files'     => array(
 		'ArchiveSafety.php'                  => array(
-			'sha256' => 'bea885d7ac66f5b1cc170ffff027c4b6f0e1add2ca3a687305fd64ea2062b9aa',
-			'bytes'  => 16864,
+			'sha256' => '88e9eae6d39eacae819a6979226ac071950c5839a36c84424a5720ce8fe2bc54',
+			'bytes'  => 17268,
 		),
 		'FailureText.php'                    => array(
 			'sha256' => 'd4b2e1d0e1a65398aa3272e57eb0ccc74bb4c698976172f3cc8d4732a2c74547',
@@ -77,12 +77,12 @@ return array(
 			'bytes'  => 2324,
 		),
 		'WordPressUpgraderSupport.php'       => array(
-			'sha256' => '3d0adf3dfea447c6289c8482be7af03219251569c51f284cbb1fdab7ab8d485d',
-			'bytes'  => 10572,
+			'sha256' => '62cbbf49b9d827da0ccc7636b0a7153e27324bb8309434e6eb4b0b44b2583ce8',
+			'bytes'  => 13817,
 		),
 		'ZipArchiveInspector.php'            => array(
-			'sha256' => '3d59f4f90315870edcb81ae9f3ee54f86ba37fbca6a6c7f7ece74db0a500981d',
-			'bytes'  => 12054,
+			'sha256' => '16d61030b8eeed9f147c31dcb33bab5d7619c55d2268977b49be3ee46c6e5bec',
+			'bytes'  => 12388,
 		),
 	),
 );

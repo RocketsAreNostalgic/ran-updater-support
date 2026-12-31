@@ -125,9 +125,9 @@ ZIP external attributes encode file types differently depending on the writer's 
 
 | Origin OS code | Platform | Accepted attributes | Rejected attributes |
 | --- | --- | --- | --- |
-| `0` | DOS | Unspecified flags (`0x00`), or directory bit (`0x10`) matching `$directory`. | Volume label bit (`0x08`), or directory bit contradicting `$directory`. |
+| `0` | DOS / FAT / Win32 | Unspecified flags (`0x00`), or directory bit (`0x10`) matching `$directory`, with no special device or reparse-point bits set. | Volume label bit (`0x08`), device (`0x0040`) or reparse-point (`0x0400`) flags, or directory bit contradicting `$directory`. |
 | `3` | UNIX | Upper 16-bit mode type is unspecified (`0`), regular file (`0100000`), or directory (`0040000`), matching `$directory` when specified. | Symlinks, devices, FIFOs, sockets, or any other non-regular mode; or mode contradicting `$directory`. |
-| `10` | Windows NTFS | Same as DOS, with no special NTFS bits set. | Volume label bit (`0x08`), device (`0x0040`) or reparse-point (`0x0400`) flags, or directory bit contradicting `$directory`. |
+| `10` | Windows NTFS | Same as DOS / FAT / Win32. | Volume label bit (`0x08`), device (`0x0040`) or reparse-point (`0x0400`) flags, or directory bit contradicting `$directory`. |
 | `19` | macOS / OS X | Same as UNIX. | Same as UNIX. |
 
 Upper attribute bits on DOS and NTFS entries are never interpreted as Unix mode bits. Missing metadata, unknown origin codes, and contradictory file/directory metadata all fail closed.
@@ -138,7 +138,7 @@ Use `ArchiveSafety::entry_type_reason( ?int $origin_os, ?int $attributes, bool $
 | --- | --- |
 | `entry_metadata_unavailable` | `$origin_os` or `$attributes` is `null`. |
 | `entry_type_mismatch` | The file/directory bit contradicts `$directory`. |
-| `entry_type_special` | UNIX/macOS symlink, device, or other non-regular mode; or NTFS reparse-point or device flag. |
+| `entry_type_special` | UNIX/macOS symlink, device, or other non-regular mode; or DOS/Win32 (`0`) or NTFS (`10`) reparse-point (`0x0400`) or device (`0x0040`) flag. |
 | `entry_origin_unsupported` | Origin OS code is not `0`, `3`, `10`, or `19`. |
 | `entry_volume_label` | DOS or NTFS volume label flag (`0x08`) is set. |
 
@@ -151,12 +151,13 @@ Use `ArchiveSafety::entry_type_reason( ?int $origin_os, ?int $attributes, bool $
 | `ArchiveSafety::MAX_ENTRIES` | `10000` | Maximum number of entries admitted in one archive. |
 | `ArchiveSafety::DEFAULT_MAX_COMPRESSION_RATIO` | `100` | Default maximum uncompressed-to-compressed ratio (`100:1`). |
 | `ArchiveSafety::DEFAULT_COMPRESSION_RATIO_MIN_BYTES` | `131072` | Default minimum uncompressed size (128 KiB) before the ratio check applies. |
+| `ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES` | `67108864` | Default maximum uncompressed size (64 MiB) for a single non-directory entry. |
 
 ### Policy methods
 
 - **`ArchiveSafety::entry_count_failure( int $entries ): ?string`** admits `1` to `10,000` entries. Returns `null` within bounds, or one of `ArchiveSafety::ENTRY_COUNT_FAILURES`: `'archive_empty'` for `0` and `'archive_entry_limit'` above `MAX_ENTRIES`. Throws `InvalidArgumentException` if `$entries < 0`.
 - **`ArchiveSafety::maximum_expanded_bytes( int $maximum_artifact_bytes ): int`** returns four times `$maximum_artifact_bytes`. Throws `InvalidArgumentException` if `$maximum_artifact_bytes < 1` or multiplying by 4 would overflow `PHP_INT_MAX`.
-- **`ArchiveSafety::entry_policy_failure( array $stat, bool $directory, int $remaining_expanded_bytes ): ?string`** validates one entry's `ZipArchive::statIndex()` array against encryption, size, compression ratio, and remaining expanded budget. It requires integer `size`, integer `comp_size`, and a non-negative integer `encryption_method`, accepting only `0` (equal to `ZipArchive::EM_NONE`, without requiring `ext-zip`). It throws `InvalidArgumentException` if `$remaining_expanded_bytes < 0`. Subtract `$stat['size']` from `$remaining_expanded_bytes` after each admitted entry.
+- **`ArchiveSafety::entry_policy_failure( array $stat, bool $directory, int $remaining_expanded_bytes, int $max_entry_bytes = self::DEFAULT_MAX_ENTRY_BYTES ): ?string`** validates one entry's `ZipArchive::statIndex()` array against encryption, size, compression ratio, per-entry uncompressed size ceiling (64 MiB by default), and remaining expanded budget. It requires integer `size`, integer `comp_size`, and a non-negative integer `encryption_method`, accepting only `0` (equal to `ZipArchive::EM_NONE`, without requiring `ext-zip`). It throws `InvalidArgumentException` if `$remaining_expanded_bytes < 0` or `$max_entry_bytes < 1`. Subtract `$stat['size']` from `$remaining_expanded_bytes` after each admitted entry.
 - **`ArchiveSafety::entry_size_failure( int $uncompressed_size, int $compressed_size, bool $directory, int $max_compression_ratio = self::DEFAULT_MAX_COMPRESSION_RATIO, int $min_ratio_bytes = self::DEFAULT_COMPRESSION_RATIO_MIN_BYTES ): ?string`** checks size and compression ratio alone, with configurable ratio bounds. Throws `InvalidArgumentException` if `$max_compression_ratio < 1` or `$min_ratio_bytes < 0`.
 
 Caller mistakes (negative counts, negative remaining budgets, non-positive artifact limits, or invalid ratio bounds) throw `InvalidArgumentException` instead of returning an archive rejection code.
@@ -170,6 +171,7 @@ Caller mistakes (negative counts, negative remaining budgets, non-positive artif
 | `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_size_invalid` | Uncompressed or compressed size is negative. |
 | `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_directory_payload` | `$directory` is `true` and uncompressed size is non-zero. |
 | `entry_size_failure()`, `entry_policy_failure()` | `ENTRY_SIZE_FAILURES`, `ENTRY_POLICY_FAILURES` | `entry_compression_ratio` | Entry is at or above `$min_ratio_bytes` (and `> 0`) and either compressed size is `0` or uncompressed size exceeds `$max_compression_ratio * $compressed_size`. |
+| `entry_policy_failure()` | `ENTRY_POLICY_FAILURES` | `entry_size_limit` | Non-directory entry's declared `size` exceeds `$max_entry_bytes` (`DEFAULT_MAX_ENTRY_BYTES`, 64 MiB by default). |
 | `entry_policy_failure()` | `ENTRY_POLICY_FAILURES` | `archive_expanded_limit` | Entry's declared `size` exceeds `$remaining_expanded_bytes`. |
 
 ## Detecting path collisions
@@ -240,7 +242,7 @@ try {
 
 - **`ZipArchiveInspector::open_checked( string $path, ?string &$failure = null ): ?ZipArchive`** checks that `ZipArchive` is available, rejects empty or NUL-byte paths, and opens `$path` with `ZipArchive::CHECKCONS | ZipArchive::RDONLY`. On error it sets `$failure` to a closed code from `ZipArchiveInspector::OPEN_FAILURES` (`zip_unavailable`, `zip_not_archive`, `zip_inconsistent`, `zip_crc_error`, `zip_file_missing`, `zip_open_error`, `zip_read_error`, `zip_seek_error`, `zip_memory_error`, `zip_exists_error`, or `archive_open_failed`).
 - **`ZipArchiveInspector::verify_readable( string $path ): ?string`** runs `open_checked()` and closes the handle immediately, returning `null` when readable or a code from `OPEN_FAILURES`. Use this right before extraction (for example in WordPress's `pre_unzip_file` filter).
-- **`ZipArchiveInspector::scan_inventory( ZipArchive $zip, int $maximum_expanded_bytes, ?string $expected_root = null, bool $allow_utf8 = false, bool $allow_loose_root_file = false ): array`** inspects every entry via `ZipArchive::FL_UNCHANGED` before decompressing anything: entry count, path safety (`allow_utf8: false` by default), external attributes, encryption, size/compression-ratio policy, cumulative expanded budget, collision keys, single top-level root folder (rejecting loose top-level files unless `allow_loose_root_file: true`), and file/parent collisions. On success it returns `['ok' => true, 'root' => string, 'expanded' => int, 'entries' => list]` where each entry has `index`, `name`, `path`, `directory`, `size`, `compressed_size`, and `crc` (`name` is the raw, untrusted entry name from the ZIP; never log or display it directly). On rejection it returns `['ok' => false, 'code' => string, 'detail' => string]` using `SCAN_FAILURES`, `ROOT_DETAILS`, and `ArchiveSafety`'s closed detail codes.
+- **`ZipArchiveInspector::scan_inventory( ZipArchive $zip, int $maximum_expanded_bytes, ?string $expected_root = null, bool $allow_utf8 = false, bool $allow_loose_root_file = false, int $maximum_entry_bytes = ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES ): array`** inspects every entry via `ZipArchive::FL_UNCHANGED` before decompressing anything: entry count, path safety (`allow_utf8: false` by default), external attributes, encryption, size/compression-ratio policy, per-entry uncompressed size ceiling (64 MiB by default), cumulative expanded budget, collision keys, single top-level root folder (rejecting loose top-level files unless `allow_loose_root_file: true`), and file/parent collisions. On success it returns `['ok' => true, 'root' => string, 'expanded' => int, 'entries' => list]` where each entry has `index`, `name`, `path`, `directory`, `size`, `compressed_size`, and `crc` (`name` is the raw, untrusted entry name from the ZIP; never log or display it directly). On rejection it returns `['ok' => false, 'code' => string, 'detail' => string]` using `SCAN_FAILURES`, `ROOT_DETAILS`, and `ArchiveSafety`'s closed detail codes.
 - **`ZipArchiveInspector::stream_entry( ZipArchive $zip, int $index, int $expected_size, ?int $expected_crc = null, int $maximum_bytes = PHP_INT_MAX, int $capture_bytes = 0 ): array`** reads one entry via `getStreamIndex( $index, ZipArchive::FL_UNCHANGED )` in bounded 64 KiB chunks (rejecting once the loop reads past `$expected_size` by 1 byte if a lying header inflates past its declared size), verifies exact byte count and optional `crc32b`, and optionally returns up to `$capture_bytes` of the prefix (such as `WordPressHeaders::MAX_BYTES`). Returns `['ok' => true, 'size' => int, 'prefix' => string]` or `['ok' => false, 'reason' => 'archive_corrupt'|'archive_expanded_limit']` (`STREAM_FAILURES`).
 
 Caller mistakes (`$maximum_expanded_bytes < 1`, empty `$expected_root`, or negative index/byte bounds) throw `InvalidArgumentException`.
@@ -256,7 +258,7 @@ Caller mistakes (`$maximum_expanded_bytes < 1`, empty `$expected_root`, or negat
 | `scan_inventory()` | `entry_type` | A code from `ArchiveSafety::ENTRY_TYPE_REASONS` (including `entry_metadata_unavailable` when external attributes are missing). |
 | `scan_inventory()` | `entry_encrypted` | `entry_encrypted`: the entry uses ZIP encryption. |
 | `scan_inventory()` | `entry_size` | `entry_directory_payload`: a directory entry declares non-zero payload bytes. |
-| `scan_inventory()` | `expanded_limit` | `archive_expanded_limit` or `entry_compression_ratio`. |
+| `scan_inventory()` | `expanded_limit` | `archive_expanded_limit`, `entry_compression_ratio`, or `entry_size_limit`. |
 | `scan_inventory()` | `entry_invalid` | `entry_metadata_unavailable` (when `statIndex()` fails), `entry_policy_metadata_invalid`, or `entry_size_invalid`. |
 | `scan_inventory()` | `archive_root` | `ROOT_DETAILS`: `archive_root_unexpected` (root does not match `$expected_root`), `archive_root_multiple` (more than one top-level root), or `archive_root_loose_file` (top-level file when `$allow_loose_root_file` is `false`). |
 | `stream_entry()` | `archive_corrupt` | The entry stream could not be opened or read, or its actual byte count or `crc32b` did not match `$expected_size` / `$expected_crc`. |
