@@ -52,6 +52,18 @@ test("canonical CI supports input-free exact-head candidate dispatch", () => {
 });
 
 test("downstream sync drift check is read-only and covers both updaters", () => {
+  assert.match(
+    driftWorkflow,
+    /workflow_run:\n\s+workflows: \[Release Please\]\n\s+types: \[completed\]\n\s+branches: \[main\]/,
+  );
+  assert.match(
+    driftWorkflow,
+    /github\.event\.workflow_run\.conclusion == 'success'/,
+  );
+  assert.match(
+    driftWorkflow,
+    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/,
+  );
   assert.match(driftWorkflow, /release:\n\s+types: \[published\]/);
   assert.match(driftWorkflow, /schedule:\n\s+- cron:/);
   assert.match(driftWorkflow, /^\s*workflow_dispatch:/m);
