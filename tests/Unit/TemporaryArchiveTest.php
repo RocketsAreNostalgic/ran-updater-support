@@ -1347,17 +1347,23 @@ final class TemporaryArchiveTest extends TestCase {
 			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64, hash( 'sha256', 'wrong' ) ), TemporaryArchiveException::class, 'digest_mismatch' );
 			self::assertFileDoesNotExist( $seen );
 
-			$replaced                    = false;
-			$tampered                    = str_repeat( 'Z', strlen( $payload ) );
-			self::$after_fclose_callback = static function () use ( &$seen, &$replaced, $tampered ): void {
-				if ( ! $replaced && '' !== $seen && is_file( $seen ) ) {
-					$replaced = true;
-					TempFixtureHelper::write_file( $seen, $tampered );
-				}
-			};
-			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64 ), TemporaryArchiveException::class, 'archive_identity_changed' );
-			self::assertStringEqualsFile( $seen, $tampered );
-			self::$after_fclose_callback = null;
+			foreach ( array( null, 0 ) as $pre_close_short_read ) {
+				$replaced                    = false;
+				$tampered                    = str_repeat( 'Z', strlen( $payload ) );
+				self::$short_hash_read       = $pre_close_short_read;
+				self::$after_fclose_callback = static function () use ( &$seen, &$replaced, $tampered ): void {
+					if ( ! $replaced && '' !== $seen && is_file( $seen ) ) {
+						$replaced              = true;
+						self::$short_hash_read = null;
+						TempFixtureHelper::write_file( $seen, $tampered );
+					}
+				};
+				self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64 ), TemporaryArchiveException::class, 'archive_identity_changed' );
+				self::assertStringEqualsFile( $seen, $tampered );
+				self::$short_hash_read       = null;
+				self::$after_fclose_callback = null;
+				TempFixtureHelper::remove_path( $seen );
+			}
 
 			self::$fail_fclose = true;
 			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64 ), TemporaryArchiveException::class, 'allocation_failed' );
@@ -1366,6 +1372,7 @@ final class TemporaryArchiveTest extends TestCase {
 			restore_error_handler();
 			self::$zero_inode            = false;
 			self::$fail_fclose           = false;
+			self::$short_hash_read       = null;
 			self::$after_fclose_callback = null;
 			TempFixtureHelper::remove_path( $dir );
 		}

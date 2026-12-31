@@ -438,7 +438,7 @@ final class TemporaryArchive {
 			self::close_handle( $handle );
 			return null;
 		}
-		if ( 0 !== ( $created['mode'] & 0077 ) && self::read_stat( $path ) === $created ) {
+		if ( 0 !== ( $created['mode'] & 0077 ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Best-effort private permissions on the verified created file.
 			self::run_silently( static fn (): bool => chmod( $path, 0600 ) );
 			$created = self::snapshot_from_handle( $handle ) ?? $created;
@@ -479,7 +479,11 @@ final class TemporaryArchive {
 		if ( null === $handle_stat || null === $current || 1 !== $current['nlink'] || 1 !== $handle_stat['nlink'] || ! self::matches_handle( $handle_stat, $current ) || $current['dev'] !== $created['dev'] || $current['ino'] !== $created['ino'] || ( 0 === $created['ino'] && ( $current['uid'] !== $created['uid'] || $current['gid'] !== $created['gid'] || $handle_stat['mtime'] !== $current['mtime'] ) ) ) {
 			return null;
 		}
-		return array( $current, 0 === $current['ino'] && $current['size'] > 0 ? self::hash_open_handle( $handle, $current['size'] ) : null );
+		if ( 0 === $current['ino'] && $current['size'] > 0 ) {
+			$digest = self::hash_open_handle( $handle, $current['size'] );
+			return null === $digest ? null : array( $current, $digest );
+		}
+		return array( $current, null );
 	}
 
 	/**
