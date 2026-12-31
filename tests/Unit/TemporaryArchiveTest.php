@@ -12,6 +12,7 @@ namespace RAN\UpdaterSupport\V1\Tests;
 use Closure;
 use ErrorException;
 use InvalidArgumentException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -1211,6 +1212,273 @@ final class TemporaryArchiveTest extends TestCase {
 			}
 		} finally {
 			TempFixtureHelper::remove_path( $dir );
+		}
+	}
+
+	/** @return array<string, array{0:string,1:string,2:int,3:?string,4:?int,5:bool}> */
+	public static function provide_invalid_custody_arguments(): array {
+		$sha = str_repeat( 'a', 64 );
+		return array(
+			'empty path'       => array( '', 'ran-', 10, null, null, true ),
+			'whitespace path'  => array( '   ', 'ran-', 10, null, null, true ),
+			'nul path'         => array( "/tmp/a\0b", 'ran-', 10, null, null, true ),
+			'stream wrapper'   => array( 'php://temp', 'ran-', 10, null, null, true ),
+			'data uri'         => array( 'data:text/plain,abc', 'ran-', 10, null, null, true ),
+			'empty prefix'     => array( '/tmp', '', 10, null, null, false ),
+			'dot prefix'       => array( '/tmp', '.ran-', 10, null, null, false ),
+			'dash prefix'      => array( '/tmp', '-ran-', 10, null, null, false ),
+			'slash prefix'     => array( '/tmp', 'a/b-', 10, null, null, false ),
+			'backslash prefix' => array( '/tmp', 'a\\b-', 10, null, null, false ),
+			'dotdot prefix'    => array( '/tmp', 'ran..a', 10, null, null, false ),
+			'long prefix'      => array( '/tmp', str_repeat( 'a', 65 ), 10, null, null, false ),
+			'zero limit'       => array( '/tmp', 'ran-', 0, null, null, true ),
+			'zero expected'    => array( '/tmp', 'ran-', 10, null, 0, true ),
+			'expected > limit' => array( '/tmp', 'ran-', 10, null, 11, true ),
+			'uppercase sha256' => array( '/tmp', 'ran-', 10, strtoupper( $sha ), null, true ),
+			'short sha256'     => array( '/tmp', 'ran-', 10, 'abc123', null, true ),
+		);
+	}
+
+	#[DataProvider( 'provide_invalid_custody_arguments' )]
+	public function test_stage_exclusive_and_fingerprint_reject_invalid_arguments( string $path, string $prefix, int $limit, ?string $sha256, ?int $expected_bytes, bool $check_fingerprint ): void {
+		$acquire = static fn () => self::fail( 'Acquire must not run for invalid arguments.' );
+		self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $path, $prefix, $acquire, $limit, $sha256, $expected_bytes ), InvalidArgumentException::class );
+		if ( $check_fingerprint ) {
+			self::assert_throws( static fn () => TemporaryArchive::fingerprint( $path, $limit, $sha256, $expected_bytes ), InvalidArgumentException::class );
+		}
+	}
+
+	public function test_stage_exclusive_holds_verified_archive_and_guards_directory_and_failures(): void {
+		$dir     = TempFixtureHelper::create_dir( 'ran-stage-' );
+		$link    = $dir . '-sym';
+		$file    = $dir . '/not-a-dir';
+		$payload = 'staged archive payload';
+		$digest  = hash( 'sha256', $payload );
+		try {
+			TempFixtureHelper::write_file( $file, 'x' );
+			$write  = static fn ( string $dst, int $limit ) => TempFixtureHelper::write_file( $dst, 64 === $limit ? $payload : '' );
+			$staged = TemporaryArchive::stage_exclusive( $dir . '/', 'ran-branch-', $write, 64, $digest, strlen( $payload ) );
+			self::assertFileExists( $staged['path'] );
+			self::assertStringStartsWith( 'ran-branch-', basename( $staged['path'] ) );
+			self::assertSame( $digest, $staged['sha256'] );
+			self::assertSame( RegularFileStat::read( $staged['path'] ), $staged['stat'] );
+			if ( 'Windows' !== PHP_OS_FAMILY ) {
+				self::assertSame( 0, $staged['stat']['mode'] & 0077 );
+			}
+			self::assertTrue( TemporaryArchive::delete_owned( $staged['path'], $staged['stat'], $digest ) );
+			self::assertFileDoesNotExist( $staged['path'] );
+
+			$bad_dirs = array( $dir . '/missing', $file );
+			if ( function_exists( 'symlink' ) && @symlink( $dir, $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+				$bad_dirs[] = $link;
+				$bad_dirs[] = $link . '/';
+			}
+			foreach ( $bad_dirs as $bad_dir ) {
+				self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $bad_dir, 'ran-', static function (): void {}, 64 ), TemporaryArchiveException::class, 'allocation_failed', $bad_dir );
+			}
+
+			$cases = array(
+				'empty'         => array( '', 64, null, null, 'archive_empty' ),
+				'oversized'     => array( $payload, 10, null, null, 'archive_size_exceeded' ),
+				'size mismatch' => array( $payload, 64, 10, null, 'archive_size_mismatch' ),
+				'bad digest'    => array( $payload, 64, strlen( $payload ), hash( 'sha256', 'other' ), 'digest_mismatch' ),
+			);
+			foreach ( $cases as $label => [ $bytes, $limit, $exp_size, $exp_sha, $reason ] ) {
+				$seen    = '';
+				$acquire = static function ( string $dst ) use ( $bytes, &$seen ): void {
+					$seen = $dst;
+					TempFixtureHelper::write_file( $dst, $bytes );
+				};
+				self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $acquire, $limit, $exp_sha, $exp_size ), TemporaryArchiveException::class, $reason, $label );
+				self::assertFileDoesNotExist( $seen, $label );
+			}
+
+			$cause      = new RuntimeException( 'Acquire failed.' );
+			$seen       = '';
+			$failing_cb = static function ( string $dst ) use ( $cause, &$seen ): void {
+				$seen = $dst;
+				TempFixtureHelper::write_file( $dst, 'partial' );
+				throw $cause;
+			};
+			self::assertSame( $cause, self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $failing_cb, 64 ), RuntimeException::class ) );
+			self::assertFileDoesNotExist( $seen );
+
+			$swapped = '';
+			$swap_cb = static function ( string $dst ) use ( $dir, &$swapped ): void {
+				$swapped = $dst;
+				TempFixtureHelper::write_file( $dir . '/foreign.tmp', 'foreign-data' );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Replace staged path with a distinct inode during acquire.
+				self::assertTrue( rename( $dir . '/foreign.tmp', $dst ) );
+			};
+			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $swap_cb, 64 ), TemporaryArchiveException::class, 'archive_identity_changed' );
+			self::assertStringEqualsFile( $swapped, 'foreign-data' );
+		} finally {
+			TempFixtureHelper::remove_path( $link, $dir );
+		}
+	}
+
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function test_stage_exclusive_zero_inode_cleanup_close_failure_and_post_close_swap(): void {
+		require_once dirname( __DIR__ ) . '/fixtures/archive-digest-io.php';
+		self::$zero_inode = true;
+		// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_set_error_handler, WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Model warning-to-exception host handler.
+		set_error_handler( static fn ( int $s, string $m, string $f, int $l ) => throw new ErrorException( $m, 0, $s, $f, $l ) );
+		$dir     = TempFixtureHelper::create_dir( 'ran-stage-zero-' );
+		$payload = 'zero inode staged';
+		$digest  = hash( 'sha256', $payload );
+		try {
+			$staged = TemporaryArchive::stage_exclusive( $dir, 'ran-', static fn ( string $dst ) => TempFixtureHelper::write_file( $dst, $payload ), 64, $digest, strlen( $payload ) );
+			self::assertSame( 0, $staged['stat']['ino'] );
+			self::assertTrue( TemporaryArchive::delete_owned( $staged['path'], $staged['stat'], $digest ) );
+
+			$seen  = '';
+			$write = static function ( string $dst ) use ( $payload, &$seen ): void {
+				$seen = $dst;
+				TempFixtureHelper::write_file( $dst, $payload );
+			};
+			$throw = static function ( string $dst ) use ( $write ): void {
+				$write( $dst );
+				throw new RuntimeException( 'boom' );
+			};
+			self::assertSame( 'boom', self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $throw, 64 ), RuntimeException::class )->getMessage() );
+			self::assertFileDoesNotExist( $seen );
+
+			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64, hash( 'sha256', 'wrong' ) ), TemporaryArchiveException::class, 'digest_mismatch' );
+			self::assertFileDoesNotExist( $seen );
+
+			foreach ( array( null, 0 ) as $pre_close_short_read ) {
+				$replaced                    = false;
+				$tampered                    = str_repeat( 'Z', strlen( $payload ) );
+				self::$short_hash_read       = $pre_close_short_read;
+				self::$after_fclose_callback = static function () use ( &$seen, &$replaced, $tampered ): void {
+					if ( ! $replaced && '' !== $seen && is_file( $seen ) ) {
+						$replaced              = true;
+						self::$short_hash_read = null;
+						TempFixtureHelper::write_file( $seen, $tampered );
+					}
+				};
+				self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64 ), TemporaryArchiveException::class, 'archive_identity_changed' );
+				self::assertStringEqualsFile( $seen, $tampered );
+				self::$short_hash_read       = null;
+				self::$after_fclose_callback = null;
+				TempFixtureHelper::remove_path( $seen );
+			}
+
+			self::$fail_fclose = true;
+			self::assert_throws( static fn () => TemporaryArchive::stage_exclusive( $dir, 'ran-', $write, 64 ), TemporaryArchiveException::class, 'allocation_failed' );
+			self::assertFileDoesNotExist( $seen );
+		} finally {
+			restore_error_handler();
+			self::$zero_inode            = false;
+			self::$fail_fclose           = false;
+			self::$short_hash_read       = null;
+			self::$after_fclose_callback = null;
+			TempFixtureHelper::remove_path( $dir );
+		}
+	}
+
+	public function test_verify_stat_and_fingerprint_enforce_custody_bounds_and_errors(): void {
+		$dir     = TempFixtureHelper::create_dir( 'ran-custody-' );
+		$file    = $dir . '/held.zip';
+		$empty   = $dir . '/empty.zip';
+		$link    = $dir . '/sym.zip';
+		$hard    = $dir . '/hard.zip';
+		$swap    = $dir . '/swap.zip';
+		$payload = 'held archive bytes';
+		$digest  = hash( 'sha256', $payload );
+		try {
+			TempFixtureHelper::write_file( $file, $payload );
+			TempFixtureHelper::write_file( $empty, '' );
+			$stat = TemporaryArchive::read_stat( $file );
+			self::assertIsArray( $stat );
+
+			self::assertSame( $stat, TemporaryArchive::verify_stat( $file, $stat ) );
+			self::assertSame( $stat, TemporaryArchive::verify_stat( $file, $stat, strlen( $payload ) ) );
+			self::assertNull( TemporaryArchive::verify_stat( $file, $stat, strlen( $payload ) + 1 ) );
+			self::assertNull( TemporaryArchive::verify_stat( $dir . '/missing.zip', $stat ) );
+			self::assertNull( TemporaryArchive::verify_stat( 'php://temp', $stat ) );
+			foreach ( array( 0, -1 ) as $bad_size ) {
+				self::assert_throws( static fn () => TemporaryArchive::verify_stat( $file, $stat, $bad_size ), InvalidArgumentException::class );
+			}
+
+			$fp = TemporaryArchive::fingerprint( $file, 64, $digest, strlen( $payload ), $stat );
+			self::assertSame( $stat, $fp['stat'] );
+			self::assertSame( $digest, $fp['sha256'] );
+			self::assertSame( $digest, TemporaryArchive::fingerprint( $file, 64 )['sha256'] );
+			$stale        = $stat;
+			$stale['ino'] = $stat['ino'] + 1;
+			$fp_cases     = array(
+				'missing'       => array( $dir . '/missing.zip', 64, null, null, null, 'read_failed' ),
+				'empty'         => array( $empty, 64, null, null, null, 'archive_empty' ),
+				'oversized'     => array( $file, 5, null, null, null, 'archive_size_exceeded' ),
+				'size mismatch' => array( $file, 64, null, 5, null, 'archive_size_mismatch' ),
+				'bad digest'    => array( $file, 64, hash( 'sha256', 'other' ), null, null, 'digest_mismatch' ),
+				'stale stat'    => array( $file, 64, $digest, strlen( $payload ), $stale, 'archive_identity_changed' ),
+			);
+			if ( function_exists( 'symlink' ) && @symlink( $file, $link ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Symlink creation can fail on unprivileged Windows hosts.
+				self::assertNull( TemporaryArchive::verify_stat( $link, $stat ) );
+				$fp_cases['symlink'] = array( $link, 64, null, null, null, 'read_failed' );
+			}
+			foreach ( $fp_cases as $label => [ $target, $limit, $sha, $bytes, $exp_stat, $reason ] ) {
+				self::assert_throws( static fn () => TemporaryArchive::fingerprint( $target, $limit, $sha, $bytes, $exp_stat ), TemporaryArchiveException::class, $reason, $label );
+			}
+
+			if ( function_exists( 'link' ) && @link( $file, $hard ) ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Hardlink creation can fail on restricted filesystems.
+				$linked = TemporaryArchive::read_stat( $file );
+				self::assertIsArray( $linked );
+				self::assertNull( TemporaryArchive::verify_stat( $file, $stat ) );
+				self::assertNull( TemporaryArchive::verify_stat( $file, $linked ) );
+				self::assert_throws( static fn () => TemporaryArchive::fingerprint( $file, 64, $digest, strlen( $payload ), $linked ), TemporaryArchiveException::class, 'archive_identity_changed' );
+				TempFixtureHelper::remove_path( $hard );
+				$stat = TemporaryArchive::read_stat( $file );
+				self::assertIsArray( $stat );
+			}
+
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- Shift mtime to test stat drift rejection.
+			self::assertTrue( touch( $file, $stat['mtime'] - 10 ) );
+			self::assertNull( TemporaryArchive::verify_stat( $file, $stat ) );
+			$stat = TemporaryArchive::read_stat( $file );
+			self::assertIsArray( $stat );
+			TempFixtureHelper::write_file( $file, 'mutated bytes' );
+			self::assertNull( TemporaryArchive::verify_stat( $file, $stat ) );
+
+			$stat = TemporaryArchive::read_stat( $file );
+			self::assertIsArray( $stat );
+			TempFixtureHelper::write_file( $swap, 'mutated bytes' );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Hold original inode to prevent reuse across rename.
+			$held = fopen( $file, 'rb' );
+			self::assertIsResource( $held );
+			try {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Replace held archive with distinct inode.
+				self::assertTrue( rename( $swap, $file ) );
+				self::assertNull( TemporaryArchive::verify_stat( $file, $stat ) );
+			} finally {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Release held fixture handle.
+				fclose( $held );
+			}
+		} finally {
+			TempFixtureHelper::remove_path( $dir );
+		}
+	}
+
+	/**
+	 * @template E of \Throwable
+	 * @param callable(): mixed $operation
+	 * @param class-string<E>   $expected_class
+	 * @return E
+	 */
+	private static function assert_throws( callable $operation, string $expected_class, ?string $reason = null, string $label = '' ): \Throwable {
+		try {
+			$operation();
+			self::fail( 'Expected ' . $expected_class . ( '' !== $label ? ': ' . $label : '' ) );
+		} catch ( \Throwable $caught ) {
+			self::assertInstanceOf( $expected_class, $caught, $label );
+			if ( null !== $reason ) {
+				self::assertInstanceOf( TemporaryArchiveException::class, $caught, $label );
+				self::assertSame( $reason, $caught->reason(), $label );
+			}
+			return $caught;
 		}
 	}
 }
