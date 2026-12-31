@@ -10,6 +10,10 @@ const ciWorkflow = readFileSync(
   new URL("../.github/workflows/ci.yml", import.meta.url),
   "utf8",
 );
+const driftWorkflow = readFileSync(
+  new URL("../.github/workflows/downstream-sync-drift.yml", import.meta.url),
+  "utf8",
+);
 const releaseConfig = JSON.parse(
   readFileSync(new URL("../release-please-config.json", import.meta.url), "utf8"),
 );
@@ -45,4 +49,15 @@ test("canonical CI supports input-free exact-head candidate dispatch", () => {
   assert.match(ciWorkflow, /push:\n\s+branches: \[main\]/);
   assert.match(ciWorkflow, /permissions:\n\s+contents: read/);
   assert.match(ciWorkflow, /quality:\n\s+if: \$\{\{ always\(\) \}\}/);
+});
+
+test("downstream sync drift check is read-only and covers both updaters", () => {
+  assert.match(driftWorkflow, /release:\n\s+types: \[published\]/);
+  assert.match(driftWorkflow, /schedule:\n\s+- cron:/);
+  assert.match(driftWorkflow, /^\s*workflow_dispatch:/m);
+  assert.match(driftWorkflow, /^permissions: \{\}$/m);
+  assert.match(driftWorkflow, /permissions:\n\s+contents: read/);
+  assert.match(driftWorkflow, /ran-wp-release-updater\/contents\/src\/Dependency\/VERSION\?ref=main/);
+  assert.match(driftWorkflow, /ran-wp-branch-updater\/contents\/composer\.lock\?ref=main/);
+  assert.doesNotMatch(driftWorkflow, /contents:\s*write|pull-requests:\s*write|repository_dispatch/);
 });
