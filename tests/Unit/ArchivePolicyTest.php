@@ -164,13 +164,42 @@ final class ArchivePolicyTest extends TestCase {
 			ArchiveSafety::entry_policy_failure( array( 'size' => -1 ) + $stat, false, 131072 ),
 			ArchiveSafety::entry_policy_failure( $stat, true, 131072 ),
 			ArchiveSafety::entry_policy_failure( array( 'comp_size' => 1310 ) + $stat, false, 131072 ),
+			ArchiveSafety::entry_policy_failure(
+				array(
+					'size'      => ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES + 1,
+					'comp_size' => ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES + 1,
+				) + $stat,
+				false,
+				ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES * 2
+			),
 			ArchiveSafety::entry_policy_failure( $stat, false, 131071 ),
 		);
 		self::assertSame( ArchiveSafety::ENTRY_POLICY_FAILURES, $reasons );
+		self::assertNull(
+			ArchiveSafety::entry_policy_failure(
+				array(
+					'size'      => ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES,
+					'comp_size' => ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES,
+				) + $stat,
+				false,
+				ArchiveSafety::DEFAULT_MAX_ENTRY_BYTES
+			)
+		);
+		self::assertSame( 'entry_size_limit', ArchiveSafety::entry_policy_failure( $stat, false, 262144, 131071 ) );
 		self::assertSame( 'entry_policy_metadata_invalid', ArchiveSafety::entry_policy_failure( array( 'encryption_method' => '0' ) + $stat, false, 131072 ) );
 
-		$this->expectException( InvalidArgumentException::class );
-		ArchiveSafety::entry_policy_failure( $stat, false, -1 );
+		foreach ( array(
+			static fn () => ArchiveSafety::entry_policy_failure( $stat, false, -1 ),
+			static fn () => ArchiveSafety::entry_policy_failure( $stat, false, 131072, 0 ),
+			static fn () => ArchiveSafety::entry_policy_failure( $stat, false, 131072, -5 ),
+		) as $invalid_call ) {
+			try {
+				$invalid_call();
+				self::fail( 'Expected InvalidArgumentException.' );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	public function test_reads_native_zip_metadata_with_a_localized_path(): void {
@@ -220,6 +249,10 @@ final class ArchivePolicyTest extends TestCase {
 			self::assertTrue( $zip->setExternalAttributesIndex( 4, ZipArchive::OPSYS_WINDOWS_NTFS, 0x2020 ) );
 			self::assertTrue( $zip->addFromString( 'ntfs-dir/reparse', 'target' ) );
 			self::assertTrue( $zip->setExternalAttributesIndex( 5, ZipArchive::OPSYS_WINDOWS_NTFS, 0x0420 ) );
+			self::assertTrue( $zip->addFromString( 'dos-dir/reparse', 'target' ) );
+			self::assertTrue( $zip->setExternalAttributesIndex( 6, ZipArchive::OPSYS_DOS, 0x0420 ) );
+			self::assertTrue( $zip->addFromString( 'dos-dir/device', 'target' ) );
+			self::assertTrue( $zip->setExternalAttributesIndex( 7, ZipArchive::OPSYS_DOS, 0x0040 ) );
 			self::assertTrue( $zip->close() );
 
 			self::assertTrue( $zip->open( $path, ZipArchive::RDONLY ) );
@@ -231,6 +264,8 @@ final class ArchivePolicyTest extends TestCase {
 					3 => array( true, null ),
 					4 => array( false, null ),
 					5 => array( false, 'entry_type_special' ),
+					6 => array( false, 'entry_type_special' ),
+					7 => array( false, 'entry_type_special' ),
 				);
 				foreach ( $expected as $index => [$directory, $reason] ) {
 					$origin     = null;

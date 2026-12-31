@@ -275,6 +275,33 @@ final class ZipArchiveInspectorTest extends TestCase {
 		self::assertSame( 'expanded_limit', $bomb_res['code'] );
 		self::assertSame( 'entry_compression_ratio', $bomb_res['detail'] );
 
+		// DOS/Win32 (origin_os 0) reparse-point entry rejected as entry_type_special.
+		$dos_rep_path = $this->dir . '/dos-reparse.zip';
+		$dos_rep_zip  = new ZipArchive();
+		self::assertTrue( true === $dos_rep_zip->open( $dos_rep_path, ZipArchive::CREATE | ZipArchive::OVERWRITE ) );
+		$dos_rep_zip->addFromString( 'pkg/junction', 'target' );
+		$dos_rep_zip->setExternalAttributesName( 'pkg/junction', ZipArchive::OPSYS_DOS, 0x0420 );
+		$dos_rep_zip->close();
+		$dos_rep_res = $this->scan_file( $dos_rep_path, 1024 );
+		self::assertFalse( $dos_rep_res['ok'] );
+		self::assertSame( 'entry_type', $dos_rep_res['code'] );
+		self::assertSame( 'entry_type_special', $dos_rep_res['detail'] );
+
+		// Single-entry uncompressed ceiling rejected before aggregate budget under expanded_limit / entry_size_limit.
+		$entry_cap_path = $this->create_zip( 'entry-cap.zip', array( 'pkg/blob.bin' => str_repeat( 'b', 200 ) ) );
+		$entry_cap_zip  = ZipArchiveInspector::open_checked( $entry_cap_path );
+		self::assertInstanceOf( ZipArchive::class, $entry_cap_zip );
+		try {
+			$entry_cap_res = ZipArchiveInspector::scan_inventory( $entry_cap_zip, 4096, null, false, false, 100 );
+			self::assertFalse( $entry_cap_res['ok'] );
+			self::assertSame( 'expanded_limit', $entry_cap_res['code'] );
+			self::assertSame( 'entry_size_limit', $entry_cap_res['detail'] );
+			$entry_exact_res = ZipArchiveInspector::scan_inventory( $entry_cap_zip, 4096, null, false, false, 200 );
+			self::assertTrue( $entry_exact_res['ok'] );
+		} finally {
+			$entry_cap_zip->close();
+		}
+
 		// Aggregate expanded-size cap rejected before decompression (both single-entry and cumulative across entries).
 		$cap_res = $this->scan_file( $this->create_zip( 'cap.zip', array( 'pkg/a.txt' => str_repeat( 'x', 200 ) ) ), 100 );
 		self::assertFalse( $cap_res['ok'] );
@@ -401,6 +428,7 @@ final class ZipArchiveInspectorTest extends TestCase {
 			foreach ( array(
 				static fn () => ZipArchiveInspector::scan_inventory( $zip, 0 ),
 				static fn () => ZipArchiveInspector::scan_inventory( $zip, 100, '' ),
+				static fn () => ZipArchiveInspector::scan_inventory( $zip, 100, null, false, false, 0 ),
 				static fn () => ZipArchiveInspector::stream_entry( $zip, -1, 0 ),
 				static fn () => ZipArchiveInspector::stream_entry( $zip, 0, -1 ),
 				static fn () => ZipArchiveInspector::stream_entry( $zip, 0, 0, null, -1 ),

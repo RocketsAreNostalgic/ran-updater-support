@@ -9,12 +9,15 @@ declare(strict_types=1);
 
 namespace RAN\UpdaterSupport\V1\Tests\Unit;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use RAN\UpdaterSupport\V1\RegularFileStat;
 use RAN\UpdaterSupport\V1\Tests\Fixtures\FakeTempBackupUpgrader;
 use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RAN\UpdaterSupport\V1\WordPressUpgraderSupport;
+use RuntimeException;
 use stdClass;
 
 require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
@@ -386,6 +389,108 @@ final class WordPressUpgraderSupportTest extends TestCase {
 
 		self::assertSame( 0, $probe['exit'] );
 		self::assertSame( '1,1,0', $summary );
+	}
+
+	public function test_maintenance_ownership_window_guards_post_run_cleanup(): void {
+		$path          = $this->temp_root . '/.maintenance';
+		$window_start  = 1700001000;
+		$window_end    = 1700001010;
+		$make_upgrader = static function ( string $target, bool $unlink = true, bool $should_throw = false ): object {
+			return new class( $target, $unlink, $should_throw ) {
+				public int $calls = 0;
+
+				public function __construct(
+					private readonly string $target,
+					private readonly bool $unlink,
+					private readonly bool $should_throw
+				) {}
+
+				public function maintenance_mode( bool $enable = false ): void {
+					++$this->calls;
+					if ( $this->should_throw ) {
+						throw new RuntimeException( 'maintenance cleanup failed' );
+					}
+					if ( ! $enable && $this->unlink && is_file( $this->target ) ) {
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove test .maintenance fixture.
+						unlink( $this->target );
+					}
+				}
+			};
+		};
+
+		// Absent marker is not owned and never invokes maintenance_mode( false ).
+		$upgrader = $make_upgrader( $path );
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path ) );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, $window_start, $window_end, $path ) );
+		self::assertSame( 0, $upgrader->calls );
+
+		// Pre-existing marker written before window_start is preserved untouched.
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $window_start - 1 ) . '; ?>' );
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path ) );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, $window_start, $window_end, $path ) );
+		self::assertSame( 0, $upgrader->calls );
+		self::assertFileExists( $path );
+
+		// Concurrent manual admin update written after window_end is preserved untouched.
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $window_end + 1 ) . '; ?>' );
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path ) );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, $window_start, $window_end, $path ) );
+		self::assertSame( 0, $upgrader->calls );
+		self::assertFileExists( $path );
+
+		// Symlink and malformed markers fail closed as unowned.
+		$target_file = $this->temp_root . '/foreign-maintenance';
+		TempFixtureHelper::write_file( $target_file, '<?php $upgrading = ' . ( $window_start + 2 ) . '; ?>' );
+		$link_path = $this->temp_root . '/link-maintenance';
+		self::assertTrue( symlink( $target_file, $link_path ) );
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $link_path ) );
+
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = 0; ?>' );
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path ) );
+
+		// In-window marker matching expected_stat is owned, but a replaced file with mismatched stat is refused.
+		TempFixtureHelper::write_file( $path, '<?php $upgrading = ' . ( $window_start + 3 ) . '; ?>' );
+		$captured_stat = RegularFileStat::read( $path );
+		self::assertIsArray( $captured_stat );
+		self::assertTrue( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path, $captured_stat ) );
+		$mismatched_stat         = $captured_stat;
+		$mismatched_stat['size'] = $captured_stat['size'] + 1;
+		self::assertFalse( WordPressUpgraderSupport::is_maintenance_owned( $window_start, $window_end, $path, $mismatched_stat ) );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, $window_start, $window_end, $path, $mismatched_stat ) );
+		self::assertSame( 0, $upgrader->calls );
+
+		// Throwing, no-op, and non-callable upgraders fail closed (return false) while owned marker remains.
+		$throwing = $make_upgrader( $path, true, true );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $throwing, $window_start, $window_end, $path, $captured_stat ) );
+		self::assertSame( 1, $throwing->calls );
+		self::assertFileExists( $path );
+
+		$noop = $make_upgrader( $path, false );
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( $noop, $window_start, $window_end, $path, $captured_stat ) );
+		self::assertSame( 1, $noop->calls );
+		self::assertFileExists( $path );
+
+		self::assertFalse( WordPressUpgraderSupport::clear_owned_maintenance( new stdClass(), $window_start, $window_end, $path, $captured_stat ) );
+		self::assertFileExists( $path );
+
+		// Successful owned cleanup removes the marker and confirms positive absence.
+		self::assertTrue( WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, $window_start, $window_end, $path, $captured_stat ) );
+		self::assertSame( 1, $upgrader->calls );
+		self::assertFileDoesNotExist( $path );
+
+		// Invalid caller bounds throw InvalidArgumentException.
+		foreach ( array(
+			static fn () => WordPressUpgraderSupport::is_maintenance_owned( 0, $window_end, $path ),
+			static fn () => WordPressUpgraderSupport::is_maintenance_owned( $window_end, $window_start, $path ),
+			static fn () => WordPressUpgraderSupport::clear_owned_maintenance( $upgrader, 0, $window_end, $path ),
+		) as $invalid_window ) {
+			try {
+				$invalid_window();
+				self::fail( 'Expected InvalidArgumentException.' );
+			} catch ( InvalidArgumentException ) {
+				$this->addToAssertionCount( 1 );
+			}
+		}
 	}
 
 	/** @return array<string, string> */
