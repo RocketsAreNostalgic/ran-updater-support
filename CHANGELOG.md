@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.0-beta.24](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.23...v1.0.0-beta.24) (2027-01-01)
+
+
+### Features
+
+* **archive:** add hold-until-cleanup custody primitives ([#150](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/150)) ([6b197ae](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/6b197ae0f4b045df0048998baec4459edd22fb0b))
+
+
+### Bug Fixes
+
+* **archive:** cap entry size, Win32 flags, and .maintenance ([#148](https://github.com/RocketsAreNostalgic/ran-updater-support/issues/148)) ([794d63f](https://github.com/RocketsAreNostalgic/ran-updater-support/commit/794d63f5ecd67b12c347a73dbf66d006991dce7c))
+
 ## [1.0.0-beta.23](https://github.com/RocketsAreNostalgic/ran-updater-support/compare/v1.0.0-beta.22...v1.0.0-beta.23) (2026-12-27)
 
 
