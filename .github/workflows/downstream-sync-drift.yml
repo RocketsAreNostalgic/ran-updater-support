@@ -1,0 +1,109 @@
+name: Downstream Sync Drift
+
+on:
+  workflow_run:
+    workflows: [Release Please]
+    types: [completed]
+    branches: [main]
+  release:
+    types: [published]
+  schedule:
+    - cron: '23 13 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/downstream-sync-drift.yml
+      - tests/release-workflow-contract.test.mjs
+
+concurrency:
+  group: downstream-sync-drift-${{ github.event_name == 'pull_request' && github.ref || github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  check-downstream-sync:
+    name: Check downstream updater-support parity
+    if: >-
+      ${{
+        github.event_name != 'workflow_run'
+        || (
+          github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.head_repository.full_name == github.repository
+        )
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Compare published updater-support release against downstream updaters
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+
+          semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+
+          if [ "$EVENT_NAME" = "release" ] && [ -n "$RELEASE_TAG" ]; then
+            latest="${RELEASE_TAG#v}"
+          else
+            latest="$(gh api 'repos/RocketsAreNostalgic/ran-updater-support/releases?per_page=20' \
+              | jq -er '[.[] | select(.draft == false)] | sort_by(.published_at) | reverse | .[0].tag_name | ltrimstr("v")')"
+          fi
+
+          release_updater_version="$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            'repos/RocketsAreNostalgic/ran-wp-release-updater/contents/src/Dependency/VERSION?ref=main' \
+            | tr -d '[:space:]')"
+
+          branch_updater_version="$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            'repos/RocketsAreNostalgic/ran-wp-branch-updater/contents/composer.lock?ref=main' \
+            | jq -er '((.packages // []) + (.["packages-dev"] // []))
+              | map(select(.name == "rocketsarenostalgic/updater-support"))
+              | if length == 1 then .[0].version | ltrimstr("v")
+                else error("Expected exactly one rocketsarenostalgic/updater-support lock entry.") end')"
+
+          for pair in \
+            "updater-support:$latest" \
+            "ran-wp-release-updater:$release_updater_version" \
+            "ran-wp-branch-updater:$branch_updater_version"; do
+            label="${pair%%:*}"
+            ver="${pair#*:}"
+            if ! [[ "$ver" =~ $semver_re ]]; then
+              echo "Invalid version read for ${label}: ${ver}" >&2
+              exit 1
+            fi
+          done
+
+          {
+            echo "## Downstream \`updater-support\` Sync Parity"
+            echo ""
+            echo "| Repository | Version | Status |"
+            echo "| --- | --- | --- |"
+            echo "| \`ran-updater-support\` (latest published) | \`${latest}\` | baseline |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          drift=0
+
+          if [ "$release_updater_version" = "$latest" ]; then
+            echo "| \`ran-wp-release-updater\` (\`src/Dependency/VERSION\`) | \`${release_updater_version}\` | in sync |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| \`ran-wp-release-updater\` (\`src/Dependency/VERSION\`) | \`${release_updater_version}\` | **drifted** — run \`composer update rocketsarenostalgic/updater-support && composer sync:updater-support\` |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::ran-wp-release-updater src/Dependency/VERSION (${release_updater_version}) drifted behind ran-updater-support (${latest})."
+            drift=1
+          fi
+
+          if [ "$branch_updater_version" = "$latest" ]; then
+            echo "| \`ran-wp-branch-updater\` (\`composer.lock\`) | \`${branch_updater_version}\` | in sync |" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "| \`ran-wp-branch-updater\` (\`composer.lock\`) | \`${branch_updater_version}\` | **drifted** — run \`composer update rocketsarenostalgic/updater-support\` |" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::ran-wp-branch-updater composer.lock (${branch_updater_version}) drifted behind ran-updater-support (${latest})."
+            drift=1
+          fi
+
+          printf 'latest=%s\nran-wp-release-updater=%s\nran-wp-branch-updater=%s\n' \
+            "$latest" "$release_updater_version" "$branch_updater_version"
+
+          test "$drift" -eq 0
