@@ -36,9 +36,6 @@ class WordPressUpdaterLock {
 	/** @var array<int|string, array{table: string, site_id: ?int}> Table and cache scope by acquired token. */
 	protected array $acquired_scopes = array();
 
-	/** @var array<int|string, array{table: string, site_id: ?int}> Scopes whose DB row was deleted before cache invalidation threw. */
-	private array $pending_cache_clears = array();
-
 	/**
 	 * @param object|null            $wpdb  Optional wpdb-compatible database handle; defaults to $GLOBALS['wpdb'].
 	 * @param (callable(): int)|null $clock Optional Unix timestamp provider; defaults to time().
@@ -87,12 +84,11 @@ class WordPressUpdaterLock {
 	 * @throws WordPressUpdaterLockException On storage or scope resolution failures (lock_storage).
 	 */
 	public function verify( string $token ): bool {
-		$now = $this->now();
-		if ( ! self::is_live_token( $token, $now ) ) {
+		if ( ! self::is_live_token( $token, $this->now() ) ) {
 			return false;
 		}
 		$scope  = $this->acquired_scopes[ $token ] ?? $this->canonical_scope();
-		$stored = $this->read_option_value( $scope, self::OPTION_NAME );
+		$stored = $this->read_row( $scope, self::OPTION_NAME )[0] ?? null;
 		return is_string( $stored ) && hash_equals( $token, $stored );
 	}
 
@@ -111,32 +107,21 @@ class WordPressUpdaterLock {
 
 		for ( $attempt = 0; $attempt < self::ACQUIRE_ATTEMPTS; ++$attempt ) {
 			if ( $this->insert( $token, $scope ) ) {
-				return $this->confirm_core_updater_idle_after_insert( $token, $scope, $now );
+				return $token;
 			}
 			$row = $this->read_row( $scope, self::OPTION_NAME );
 			if ( null === $row ) {
 				$stale_failure = null;
 				continue;
 			}
-			$stored = self::assert_expired_token( self::extract_option_value( $row ), $now, self::TIMEOUT );
-			// release() may be overridden, so bind the expired token to the table it was read from for this call only.
-			$acquired_scopes                  = $this->acquired_scopes;
-			$this->acquired_scopes[ $stored ] = $scope;
-			try {
-				$released = $this->release( $stored );
-			} finally {
-				$this->acquired_scopes = $acquired_scopes;
-			}
-			if ( ! $released ) {
+			$stored = self::assert_expired_token( $row[0], $now, self::TIMEOUT );
+			if ( ! $this->delete_lock_row( $stored, $scope ) ) {
 				$stale_failure = 'lock_stale_release_failed';
 				continue;
 			}
-			if ( ( $this->acquired_scopes[ $stored ] ?? null ) === $scope ) {
-				unset( $this->acquired_scopes[ $stored ] );
-			}
 			$this->assert_core_updater_idle( $scope, $now );
 			if ( $this->insert( $token, $scope ) ) {
-				return $this->confirm_core_updater_idle_after_insert( $token, $scope, $now );
+				return $token;
 			}
 			$stale_failure = 'lock_stale_reinsert_failed';
 		}
@@ -144,7 +129,7 @@ class WordPressUpdaterLock {
 		if ( null !== $stale_failure ) {
 			$row = $this->read_row( $scope, self::OPTION_NAME );
 			if ( null !== $row ) {
-				self::assert_expired_token( self::extract_option_value( $row ), $now, self::TIMEOUT );
+				self::assert_expired_token( $row[0], $now, self::TIMEOUT );
 				self::fail( $stale_failure );
 			}
 			if ( 'lock_stale_reinsert_failed' === $stale_failure ) {
@@ -158,38 +143,13 @@ class WordPressUpdaterLock {
 	/**
 	 * Release auto_updater.lock only when its exact stored token matches.
 	 *
-	 * A token acquired by this instance is released from its recorded scope; a storage
-	 * failure retains that scope so a retry targets the same row. If row deletion
-	 * succeeds and cache invalidation throws, retrying release() on the same instance
-	 * with the same token still clears the cached option in the original site scope
-	 * before returning false.
-	 *
 	 * @throws WordPressUpdaterLockException On storage or scope resolution failures (lock_storage).
 	 */
 	public function release( string $token ): bool {
-		$scope = $this->acquired_scopes[ $token ] ?? $this->pending_cache_clears[ $token ] ?? $this->canonical_scope();
 		if ( null === self::token_timestamp( $token ) ) {
 			return false;
 		}
-		$result = $this->run_database_query(
-			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
-				? $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $scope['table'], self::OPTION_NAME, $token ) )
-				: self::fail( 'lock_storage' )
-		);
-		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
-			self::fail( 'lock_storage' );
-		}
-		$this->assert_database();
-		if ( function_exists( 'wp_cache_delete' ) && ( 1 === $result || isset( $this->pending_cache_clears[ $token ] ) ) ) {
-			$this->pending_cache_clears[ $token ] = $scope;
-			$this->run_database_query(
-				static function () use ( $scope ): void {
-					self::clear_option_cache( $scope['site_id'] );
-				}
-			);
-		}
-		unset( $this->acquired_scopes[ $token ], $this->pending_cache_clears[ $token ] );
-		return 1 === $result;
+		return $this->delete_lock_row( $token, $this->acquired_scopes[ $token ] ?? $this->canonical_scope() );
 	}
 
 	/**
@@ -203,97 +163,43 @@ class WordPressUpdaterLock {
 		$held  = array_key_last( $this->acquired_scopes );
 		$scope = null !== $held ? ( $this->acquired_scopes[ $held ] ?? null ) : null;
 		if ( null !== $scope ) {
-			$stored = $this->read_option_value( $scope, self::OPTION_NAME );
+			$stored = $this->read_row( $scope, self::OPTION_NAME )[0] ?? null;
 			if ( is_string( $stored ) && hash_equals( (string) $held, $stored ) ) {
 				return $stored;
 			}
 		}
-		$stored = $this->read_option_value( $this->canonical_scope(), self::OPTION_NAME );
+		$stored = $this->read_row( $this->canonical_scope(), self::OPTION_NAME )[0] ?? null;
 		return is_string( $stored ) ? $stored : null;
 	}
 
-	/**
-	 * Refuse acquisition when an unexpired or malformed core_updater.lock row exists in the
-	 * canonical scope, or when a multi-network secondary network's main site holds an unexpired
-	 * or malformed core_updater.lock or auto_updater.lock row. Expired rows are ignored and
-	 * never deleted here.
-	 *
-	 * @param array{table: string, site_id: ?int} $scope
-	 */
+	/** @param array{table: string, site_id: ?int} $scope */
 	private function assert_core_updater_idle( array $scope, int $now ): void {
-		$this->assert_lock_absent_or_expired( $scope, self::CORE_OPTION_NAME, $now, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' );
-		$secondary = $this->current_network_scope( $scope );
-		if ( null !== $secondary ) {
-			$this->assert_lock_absent_or_expired( $secondary, self::CORE_OPTION_NAME, $now, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' );
-			$this->assert_lock_absent_or_expired( $secondary, self::OPTION_NAME, $now, self::TIMEOUT, 'lock_held', 'lock_token_invalid' );
+		$checks = array( array( $scope, self::CORE_OPTION_NAME, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' ) );
+		$other  = $this->current_network_scope( $scope );
+		if ( null !== $other ) {
+			$checks[] = array( $other, self::CORE_OPTION_NAME, self::CORE_TIMEOUT, 'core_lock_held', 'core_lock_invalid' );
+			$checks[] = array( $other, self::OPTION_NAME, self::TIMEOUT, 'lock_held', 'lock_token_invalid' );
 		}
-	}
-
-	/** @param array{table: string, site_id: ?int} $scope */
-	private function assert_lock_absent_or_expired(
-		array $scope,
-		string $option_name,
-		int $now,
-		int $timeout,
-		string $held_reason,
-		string $invalid_reason
-	): void {
-		$row = $this->read_row( $scope, $option_name );
-		if ( null !== $row ) {
-			self::assert_expired_token(
-				self::extract_option_value( $row ),
-				$now,
-				$timeout,
-				$held_reason,
-				$invalid_reason
-			);
-		}
-	}
-
-	/** @param array{table: string, site_id: ?int} $scope */
-	private function confirm_core_updater_idle_after_insert( string $token, array $scope, int $now ): string {
-		try {
-			$this->assert_core_updater_idle( $scope, $now );
-			return $token;
-		} catch ( WordPressUpdaterLockException $failure ) {
-			try {
-				$released = $this->release( $token );
-			} catch ( Throwable $release_failure ) {
-				self::fail( 'lock_storage', $release_failure );
+		foreach ( $checks as [ $target, $option, $timeout, $held, $invalid ] ) {
+			$row = $this->read_row( $target, $option );
+			if ( null !== $row ) {
+				self::assert_expired_token( $row[0], $now, $timeout, $held, $invalid );
 			}
-			if ( ! $released ) {
-				self::fail( 'lock_storage', $failure );
-			}
-			throw $failure;
 		}
 	}
 
-	private static function assert_expired_token(
-		mixed $stored,
-		int $now,
-		int $timeout,
-		string $held_reason = 'lock_held',
-		string $invalid_reason = 'lock_token_invalid'
-	): string {
+	private static function assert_expired_token( mixed $stored, int $now, int $timeout, string $held = 'lock_held', string $invalid = 'lock_token_invalid' ): string {
 		if ( ! is_string( $stored ) || null === self::token_timestamp( $stored ) ) {
-			self::fail( $invalid_reason );
+			self::fail( $invalid );
 		}
-		if ( self::is_live_token( $stored, $now, $timeout ) ) {
-			self::fail( $held_reason );
-		}
-		return $stored;
+		return self::is_live_token( $stored, $now, $timeout ) ? self::fail( $held ) : $stored;
 	}
 
-	/**
-	 * Resolve the one options table and object-cache site shared by the installation.
-	 *
-	 * @return array{table: string, site_id: ?int} A null site ID means single-site.
-	 */
+	/** @return array{table: string, site_id: ?int} A null site ID means single-site. */
 	private function canonical_scope(): array {
-		return $this->run_database_query(
+		return $this->run_wpdb(
 			static function ( object $wpdb ): array {
-				$multisite = function_exists( 'is_multisite' ) && (bool) self::call_wp( 'is_multisite' );
-				if ( ! $multisite ) {
+				if ( ! ( function_exists( 'is_multisite' ) && (bool) self::call_wp( 'is_multisite' ) ) ) {
 					$table = property_exists( $wpdb, 'options' ) ? $wpdb->options : null;
 					if ( ! is_string( $table ) || 1 !== \preg_match( '/\A[A-Za-z0-9_]+\z/D', $table ) ) {
 						self::fail( 'lock_storage' );
@@ -303,43 +209,31 @@ class WordPressUpdaterLock {
 						'site_id' => null,
 					);
 				}
-
-				$network_id = function_exists( 'get_main_network_id' ) ? (int) self::call_wp( 'get_main_network_id' ) : null;
-				return self::network_main_scope( $wpdb, $network_id );
+				return self::network_main_scope( $wpdb, function_exists( 'get_main_network_id' ) ? (int) self::call_wp( 'get_main_network_id' ) : null );
 			}
 		);
 	}
 
 	/**
-	 * Resolve the current network's main-site options table when running on a secondary network
-	 * in a multi-network multisite installation, or null on single-site / single-network installs.
-	 *
-	 * @param array{table: string, site_id: ?int} $canonical_scope
+	 * @param array{table: string, site_id: ?int} $canonical
 	 * @return array{table: string, site_id: int}|null
 	 */
-	private function current_network_scope( array $canonical_scope ): ?array {
-		if ( null === $canonical_scope['site_id'] ) {
+	private function current_network_scope( array $canonical ): ?array {
+		if ( null === $canonical['site_id'] || ! function_exists( 'get_current_network_id' ) || ! function_exists( 'get_main_network_id' ) ) {
 			return null;
 		}
-		return $this->run_database_query(
-			static function ( object $wpdb ) use ( $canonical_scope ): ?array {
-				if (
-					! ( function_exists( 'is_multisite' ) && (bool) self::call_wp( 'is_multisite' ) )
-					|| ! function_exists( 'get_current_network_id' )
-					|| ! function_exists( 'get_main_network_id' )
-				) {
-					return null;
-				}
-				$current_network = (int) self::call_wp( 'get_current_network_id' );
-				$main_network    = (int) self::call_wp( 'get_main_network_id' );
-				if ( $current_network < 1 || $main_network < 1 ) {
+		return $this->run_wpdb(
+			static function ( object $wpdb ) use ( $canonical ): ?array {
+				$current = (int) self::call_wp( 'get_current_network_id' );
+				$main    = (int) self::call_wp( 'get_main_network_id' );
+				if ( $current < 1 || $main < 1 ) {
 					self::fail( 'lock_storage' );
 				}
-				if ( $current_network === $main_network ) {
+				if ( $current === $main ) {
 					return null;
 				}
-				$secondary = self::network_main_scope( $wpdb, $current_network );
-				return $secondary['table'] === $canonical_scope['table'] ? null : $secondary;
+				$secondary = self::network_main_scope( $wpdb, $current );
+				return $secondary['table'] === $canonical['table'] ? null : $secondary;
 			}
 		);
 	}
@@ -349,14 +243,10 @@ class WordPressUpdaterLock {
 		if ( ! function_exists( 'get_main_site_id' ) ) {
 			self::fail( 'lock_storage' );
 		}
-		// WordPress resolves network 0 to the current network, so refuse non-positive IDs here.
 		$site_id = ( null !== $network_id && $network_id < 1 ) ? 0 : (int) self::call_wp( 'get_main_site_id', $network_id );
-		$prefix  = null;
-		if ( method_exists( $wpdb, 'get_blog_prefix' ) ) {
-			$prefix = $wpdb->get_blog_prefix( $site_id );
-		} elseif ( property_exists( $wpdb, 'base_prefix' ) && is_string( $wpdb->base_prefix ) ) {
-			$prefix = $wpdb->base_prefix . ( 1 === $site_id ? '' : $site_id . '_' );
-		}
+		$prefix  = method_exists( $wpdb, 'get_blog_prefix' )
+			? $wpdb->get_blog_prefix( $site_id )
+			: ( property_exists( $wpdb, 'base_prefix' ) && is_string( $wpdb->base_prefix ) ? $wpdb->base_prefix . ( 1 === $site_id ? '' : $site_id . '_' ) : null );
 		if ( $site_id < 1 || ! is_string( $prefix ) || 1 !== \preg_match( '/\A[A-Za-z0-9_]*\z/D', $prefix ) ) {
 			self::fail( 'lock_storage' );
 		}
@@ -371,7 +261,7 @@ class WordPressUpdaterLock {
 	 * @phpstan-impure
 	 */
 	private function insert( string $token, array $scope ): bool {
-		$result = $this->run_database_query(
+		$result = $this->run_wpdb(
 			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
 				? $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO %i (option_name, option_value, autoload) VALUES (%s, %s, %s)', $scope['table'], self::OPTION_NAME, $token, 'off' ) )
 				: self::fail( 'lock_storage' )
@@ -379,60 +269,46 @@ class WordPressUpdaterLock {
 		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
 			self::fail( 'lock_storage' );
 		}
-		$this->assert_database();
 		if ( 0 === $result ) {
 			return false;
 		}
 		$this->acquired_scopes[ $token ] = $scope;
-		if ( function_exists( 'wp_cache_delete' ) ) {
-			try {
-				$this->run_database_query(
-					static function () use ( $scope ): void {
-						self::clear_option_cache( $scope['site_id'] );
-					}
-				);
-			} catch ( Throwable $cache_failure ) {
-				$this->rollback_inserted_token( $token, $scope );
-				if ( $cache_failure instanceof WordPressUpdaterLockException && $cache_failure->is_ambiguous() ) {
-					throw $cache_failure;
-				}
-				self::fail( 'lock_storage', $cache_failure );
-			}
-		}
+		self::clear_option_cache( $scope['site_id'] );
 		return true;
 	}
 
-	/**
-	 * Best-effort DB-only exact-token rollback when post-insert cache invalidation throws.
-	 *
-	 * @param array{table: string, site_id: ?int} $scope
-	 */
-	private function rollback_inserted_token( string $token, array $scope ): void {
-		try {
-			$deleted = $this->run_database_query(
-				static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
-					? $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $scope['table'], self::OPTION_NAME, $token ) )
-					: self::fail( 'lock_storage' )
-			);
-			if ( is_int( $deleted ) && ( 0 === $deleted || 1 === $deleted ) ) {
-				$this->assert_database();
-				unset( $this->acquired_scopes[ $token ] );
-			}
-		} catch ( Throwable ) {
-			// Retain scope for caller awareness; the original lock_storage exception will be rethrown.
-			return;
+	/** @param array{table: string, site_id: ?int} $scope */
+	private function delete_lock_row( string $token, array $scope ): bool {
+		$result = $this->run_wpdb(
+			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'query' )
+				? $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name = %s AND CAST(option_value AS BINARY) = %s', $scope['table'], self::OPTION_NAME, $token ) )
+				: self::fail( 'lock_storage' )
+		);
+		if ( ! is_int( $result ) || ( 0 !== $result && 1 !== $result ) ) {
+			self::fail( 'lock_storage' );
 		}
+		if ( ( $this->acquired_scopes[ $token ] ?? null ) === $scope ) {
+			unset( $this->acquired_scopes[ $token ] );
+		}
+		if ( 1 === $result ) {
+			self::clear_option_cache( $scope['site_id'] );
+			return true;
+		}
+		return false;
 	}
 
 	/** Drop cached auto_updater.lock state in the site owning the row, then restore the current site's cache. */
 	private static function clear_option_cache( ?int $site_id ): void {
-		$wp_object_cache = $GLOBALS['wp_object_cache'] ?? null;
+		if ( ! function_exists( 'wp_cache_delete' ) ) {
+			return;
+		}
 		if ( null !== $site_id && ! function_exists( 'get_current_blog_id' ) ) {
 			self::fail( 'lock_storage' );
 		}
 		$current    = null === $site_id ? 0 : (int) self::call_wp( 'get_current_blog_id' );
 		$switched   = null !== $site_id && $current !== $site_id;
-		$cache_only = function_exists( 'wp_cache_switch_to_blog' ) && is_object( $wp_object_cache ) && method_exists( $wp_object_cache, 'switch_to_blog' );
+		$cache      = $GLOBALS['wp_object_cache'] ?? null;
+		$cache_only = function_exists( 'wp_cache_switch_to_blog' ) && is_object( $cache ) && method_exists( $cache, 'switch_to_blog' );
 		if ( $switched && ! $cache_only && ( ! function_exists( 'switch_to_blog' ) || ! function_exists( 'restore_current_blog' ) ) ) {
 			self::fail( 'lock_storage' );
 		}
@@ -442,6 +318,8 @@ class WordPressUpdaterLock {
 			}
 			self::call_wp( 'wp_cache_delete', self::OPTION_NAME, 'options' );
 			self::call_wp( 'wp_cache_delete', 'notoptions', 'options' );
+		} catch ( Throwable $failure ) {
+			self::fail( 'lock_storage', $failure );
 		} finally {
 			if ( $switched ) {
 				$cache_only ? self::call_wp( 'wp_cache_switch_to_blog', $current ) : self::call_wp( 'restore_current_blog' );
@@ -449,34 +327,23 @@ class WordPressUpdaterLock {
 		}
 	}
 
-	/** @param array{table: string, site_id: ?int} $scope */
-	private function read_option_value( array $scope, string $option_name ): mixed {
-		$row = $this->read_row( $scope, $option_name );
-		return null === $row ? null : self::extract_option_value( $row );
-	}
-
 	/**
 	 * @param array{table: string, site_id: ?int} $scope
-	 * @return object|array<string, mixed>|null
+	 * @return array{0: mixed}|null
 	 */
-	private function read_row( array $scope, string $option_name ): object|array|null {
-		$row = $this->run_database_query(
+	private function read_row( array $scope, string $option_name ): ?array {
+		$row = $this->run_wpdb(
 			static fn ( object $wpdb ): mixed => method_exists( $wpdb, 'prepare' ) && method_exists( $wpdb, 'get_row' )
 				? $wpdb->get_row( $wpdb->prepare( 'SELECT option_value FROM %i WHERE option_name = %s', $scope['table'], $option_name ) )
 				: self::fail( 'lock_storage' )
 		);
-		$this->assert_database();
-		if ( null !== $row && ! is_object( $row ) && ! is_array( $row ) ) {
-			self::fail( 'lock_storage' );
+		if ( null === $row ) {
+			return null;
 		}
-		return $row;
-	}
-
-	/** @param object|array<string, mixed> $row */
-	private static function extract_option_value( object|array $row ): mixed {
-		return is_object( $row )
-			? ( property_exists( $row, 'option_value' ) ? $row->option_value : null )
-			: ( array_key_exists( 'option_value', $row ) ? $row['option_value'] : null );
+		if ( is_object( $row ) ) {
+			return array( property_exists( $row, 'option_value' ) ? $row->option_value : null );
+		}
+		return is_array( $row ) ? array( array_key_exists( 'option_value', $row ) ? $row['option_value'] : null ) : self::fail( 'lock_storage' );
 	}
 
 	/**
@@ -484,36 +351,25 @@ class WordPressUpdaterLock {
 	 * @param callable(object): T $query
 	 * @return T
 	 */
-	private function run_database_query( callable $query ): mixed {
-		$wpdb = $this->resolve_wpdb();
-		if ( property_exists( $wpdb, 'last_error' ) ) {
-			$wpdb->last_error = '';
-		}
-		try {
-			return $query( $wpdb );
-		} catch ( WordPressUpdaterLockException $failure ) {
-			if ( $failure->is_ambiguous() ) {
-				throw $failure;
-			}
-			self::fail( 'lock_storage', $failure );
-		} catch ( Throwable $failure ) {
-			self::fail( 'lock_storage', $failure );
-		}
-	}
-
-	private function resolve_wpdb(): object {
+	private function run_wpdb( callable $query ): mixed {
 		$wpdb = $this->wpdb ?? ( $GLOBALS['wpdb'] ?? null );
 		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_row' ) ) {
 			self::fail( 'lock_storage' );
 		}
-		return $wpdb;
-	}
-
-	private function assert_database(): void {
-		$wpdb = $this->resolve_wpdb();
+		if ( property_exists( $wpdb, 'last_error' ) ) {
+			$wpdb->last_error = '';
+		}
+		try {
+			$result = $query( $wpdb );
+		} catch ( WordPressUpdaterLockException $failure ) {
+			throw $failure->is_ambiguous() ? $failure : new WordPressUpdaterLockException( 'lock_storage', $failure );
+		} catch ( Throwable $failure ) {
+			self::fail( 'lock_storage', $failure );
+		}
 		if ( property_exists( $wpdb, 'last_error' ) && is_string( $wpdb->last_error ) && '' !== trim( $wpdb->last_error ) ) {
 			self::fail( 'lock_storage' );
 		}
+		return $result;
 	}
 
 	private function now(): int {
@@ -522,10 +378,7 @@ class WordPressUpdaterLock {
 		} catch ( Throwable $failure ) {
 			self::fail( 'lock_storage', $failure );
 		}
-		if ( ! is_int( $now ) || $now < 1 ) {
-			self::fail( 'lock_storage' );
-		}
-		return $now;
+		return is_int( $now ) && $now >= 1 ? $now : self::fail( 'lock_storage' );
 	}
 
 	private function new_token( int $now ): string {

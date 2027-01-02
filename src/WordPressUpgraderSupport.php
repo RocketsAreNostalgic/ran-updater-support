@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace RAN\UpdaterSupport\V1;
 
-use InvalidArgumentException;
 use ReflectionObject;
 use ReflectionProperty;
 use Throwable;
@@ -36,77 +35,11 @@ final class WordPressUpgraderSupport {
 		if ( TemporaryArchive::is_absent( $path ) ) {
 			return false;
 		}
-		$marker = self::read_maintenance_marker( $path );
-		if ( null === $marker ) {
+		$timestamp = self::read_maintenance_marker( $path );
+		if ( null === $timestamp ) {
 			return true;
 		}
-		return ( ( $now ?? time() ) - $marker['timestamp'] ) < self::MAINTENANCE_TIMEOUT;
-	}
-
-	/**
-	 * Report whether `.maintenance` is a valid regular marker written within the caller's ownership window.
-	 *
-	 * Fails closed (`false`) when the marker is absent, non-regular, a symlink, unreadable, malformed,
-	 * outside `[$window_start, $window_end]`, or no longer matches `$expected_stat` when provided.
-	 *
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $expected_stat
-	 * @throws InvalidArgumentException When $window_start < 1 or explicit $window_end < $window_start.
-	 * @phpstan-impure
-	 */
-	public static function is_maintenance_owned(
-		int $window_start,
-		?int $window_end = null,
-		?string $maintenance_path = null,
-		?array $expected_stat = null
-	): bool {
-		if ( $window_start < 1 || ( null !== $window_end && $window_end < $window_start ) ) {
-			throw new InvalidArgumentException( 'The maintenance ownership window is invalid.' );
-		}
-		$end = $window_end ?? time();
-		if ( $end < $window_start ) {
-			return false;
-		}
-		$marker = self::read_maintenance_marker( self::resolve_maintenance_path( $maintenance_path ) );
-		if ( null === $marker ) {
-			return false;
-		}
-		if ( $marker['timestamp'] < $window_start || $marker['timestamp'] > $end ) {
-			return false;
-		}
-		return null === $expected_stat || $marker['stat'] === $expected_stat;
-	}
-
-	/**
-	 * Clear `.maintenance` through `$upgrader->maintenance_mode( false )` only while owned by this run's window.
-	 *
-	 * Preserves `.maintenance` untouched when it was written outside `[$window_start, $window_end]`,
-	 * replaced compared to `$expected_stat`, or cannot be verified as a regular local marker.
-	 *
-	 * @param array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int}|null $expected_stat
-	 * @return bool True only when an owned marker was cleared and positively confirmed absent afterward.
-	 * @throws InvalidArgumentException When $window_start < 1 or explicit $window_end < $window_start.
-	 * @phpstan-impure
-	 */
-	public static function clear_owned_maintenance(
-		object $upgrader,
-		int $window_start,
-		?int $window_end = null,
-		?string $maintenance_path = null,
-		?array $expected_stat = null
-	): bool {
-		if ( ! self::is_maintenance_owned( $window_start, $window_end, $maintenance_path, $expected_stat ) ) {
-			return false;
-		}
-		$callback = array( $upgrader, 'maintenance_mode' );
-		if ( ! method_exists( $upgrader, 'maintenance_mode' ) || ! is_callable( $callback ) ) {
-			return false;
-		}
-		try {
-			$callback( false );
-		} catch ( Throwable ) {
-			return false;
-		}
-		return TemporaryArchive::is_absent( self::resolve_maintenance_path( $maintenance_path ) );
+		return ( ( $now ?? time() ) - $timestamp ) < self::MAINTENANCE_TIMEOUT;
 	}
 
 	/**
@@ -272,11 +205,8 @@ final class WordPressUpgraderSupport {
 		return '' !== trim( $maintenance_path ) ? $maintenance_path : '';
 	}
 
-	/**
-	 * @return array{stat:array{dev:int,ino:int,mode:int,nlink:int,uid:int,gid:int,size:int,mtime:int,ctime:int},timestamp:int}|null
-	 * @phpstan-impure
-	 */
-	private static function read_maintenance_marker( string $path ): ?array {
+	/** @phpstan-impure */
+	private static function read_maintenance_marker( string $path ): ?int {
 		$stat = TemporaryArchive::read_stat( $path );
 		if ( null === $stat || $stat['size'] > 512 ) {
 			return null;
@@ -291,10 +221,7 @@ final class WordPressUpgraderSupport {
 		if ( strlen( $raw ) > strlen( $max ) || ( strlen( $raw ) === strlen( $max ) && strcmp( $raw, $max ) > 0 ) ) {
 			return null;
 		}
-		return array(
-			'stat'      => $stat,
-			'timestamp' => (int) $raw,
-		);
+		return (int) $raw;
 	}
 
 	private static function is_local_path( string $path ): bool {

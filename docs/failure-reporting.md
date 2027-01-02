@@ -39,9 +39,8 @@ tells you what's wrong without repeating the name.
 `collision_failure()` doesn't say which file caused the problem. If your code needs to
 show the name, take it from the list you passed in, then shorten and escape it.
 
-`RegularFileStat::read()` and `WordPressHeaders::read()` return `null` when they can't read
-a file, without saying why. `WordPressHeaders` also throws `RuntimeException` if the search
-for headers itself fails.
+`RegularFileStat::read()` returns `null` when it can't read a file, without saying why.
+`WordPressHeaders` throws `RuntimeException` if the search for headers itself fails.
 
 A negative entry count or an invalid limit is a mistake in the calling code, not a bad
 archive. Those throw `InvalidArgumentException`.
