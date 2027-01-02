@@ -1,6 +1,6 @@
 <?php
 /**
- * Unit tests for WordPressHeaders parsing, bounded local reads, and duplicate detection.
+ * Unit tests for WordPressHeaders parsing and duplicate detection.
  *
  * @package RAN\UpdaterSupport\V1\Tests
  */
@@ -12,25 +12,11 @@ namespace RAN\UpdaterSupport\V1\Tests;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use RAN\UpdaterSupport\V1\RegularFileStat;
-use RAN\UpdaterSupport\V1\Tests\Fixtures\TempFixtureHelper;
 use RAN\UpdaterSupport\V1\WordPressHeaders;
 use RuntimeException;
 
-require_once dirname( __DIR__ ) . '/fixtures/TempFixtureHelper.php';
-
-/** Verifies WordPressHeaders parsing fidelity, bounded file reads, and handle cleanup. */
+/** Verifies WordPressHeaders parsing fidelity and duplicate detection. */
 final class WordPressHeadersTest extends TestCase {
-
-	// Observations and overrides for the isolated native I/O probes.
-	/** @var list<resource> */
-	public static array $handles = array();
-	/** @var list<string> */
-	public static array $modes = array();
-	/** @var list<int> */
-	public static array $lengths  = array();
-	public static bool $fail_open = false;
-	public static bool $fail_read = false;
 
 	public function test_plugin_php_retains_every_occurrence(): void {
 		$source = "<?PHP /** plugin name: Démo\r\n"
@@ -141,102 +127,6 @@ final class WordPressHeadersTest extends TestCase {
 		$labels  = array( 'Version' => 'Version' );
 		self::assertSame( array( 'Version' => array( '1' ) ), WordPressHeaders::parse( $padding . $header . "\nVersion:2", $labels ) );
 		self::assertSame( array(), WordPressHeaders::parse( $padding . "ignored\n" . $header, $labels ) );
-	}
-
-	public function test_reads_the_current_local_header_within_the_byte_window(): void {
-		$path   = TempFixtureHelper::create_file( 'ran-header-' );
-		$link   = $path . '-symlink';
-		$fifo   = $path . '-fifo';
-		$labels = array(
-			'Name'    => 'Theme Name',
-			'Version' => 'Version',
-		);
-		try {
-			self::assertSame( array(), WordPressHeaders::read( $path, $labels ) );
-			TempFixtureHelper::write_file( $path, "/* Theme Name: Café */\nVersion: 0\n" . str_repeat( ' ', 8192 ) . "\nVersion: 1" );
-			self::assertSame(
-				array(
-					'Name'    => array( 'Café' ),
-					'Version' => array( '0' ),
-				),
-				WordPressHeaders::read( $path, $labels )
-			);
-			self::assertNull( WordPressHeaders::read( '', $labels ) );
-			self::assertNull( WordPressHeaders::read( dirname( $path ), $labels ) );
-			self::assertNull( WordPressHeaders::read( 'file://' . $path, $labels ) );
-			self::assertNull( WordPressHeaders::read( $path . "\0", $labels ) );
-			self::assertTrue( symlink( $path, $link ) );
-			self::assertNull( WordPressHeaders::read( $link, $labels ) );
-			if ( function_exists( 'posix_mkfifo' ) ) {
-				self::assertTrue( posix_mkfifo( $fifo, 0600 ) );
-				self::assertNull( WordPressHeaders::read( $fifo, $labels ) );
-			}
-		} finally {
-			TempFixtureHelper::remove_path( $path, $link, $fifo );
-		}
-		self::assertNull( WordPressHeaders::read( $path, $labels ) );
-	}
-
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_read_opens_bounded_handle_and_closes_on_every_exit(): void {
-		require_once dirname( __DIR__ ) . '/fixtures/header-read.php';
-
-		$cases = array(
-			'readable regular file' => array( false, false, 1, array( WordPressHeaders::MAX_BYTES ), true ),
-			'open fails'            => array( true, false, 0, array(), false ),
-			'read fails'            => array( false, true, 1, array( WordPressHeaders::MAX_BYTES ), false ),
-		);
-
-		foreach ( $cases as $label => [ $fail_open, $fail_read, $opened_handles, $lengths, $returns_headers ] ) {
-			self::$handles   = array();
-			self::$modes     = array();
-			self::$lengths   = array();
-			self::$fail_open = $fail_open;
-			self::$fail_read = $fail_read;
-
-			$path = TempFixtureHelper::create_file( 'ran-header-' );
-			try {
-				TempFixtureHelper::write_file( $path, 'Version: 1' );
-
-				self::assertSame(
-					$returns_headers ? array( 'Version' => array( '1' ) ) : null,
-					WordPressHeaders::read( $path, array( 'Version' => 'Version' ) ),
-					$label
-				);
-				self::assertSame( array( 'rb' ), self::$modes, $label );
-				self::assertCount( $opened_handles, self::$handles, $label );
-				foreach ( self::$handles as $handle ) {
-					self::assertFalse( is_resource( $handle ), $label );
-				}
-				self::assertSame( $lengths, self::$lengths, $label );
-			} finally {
-				self::$handles   = array();
-				self::$modes     = array();
-				self::$lengths   = array();
-				self::$fail_open = false;
-				self::$fail_read = false;
-				TempFixtureHelper::remove_path( $path );
-			}
-		}
-	}
-
-	public function test_read_needs_no_write_access_and_keeps_file_times(): void {
-		$path = TempFixtureHelper::create_file( 'ran-header-' );
-		try {
-			TempFixtureHelper::write_file( $path, 'Version: 1' );
-			foreach ( array( 0644, 0444 ) as $mode ) {
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_chmod -- Set the local fixture permissions under test.
-				self::assertTrue( chmod( $path, $mode ) );
-				$before = RegularFileStat::read( $path );
-				self::assertIsArray( $before );
-				self::assertSame( $mode, $before['mode'] & 07777 );
-				self::assertSame( array( 'Version' => array( '1' ) ), WordPressHeaders::read( $path, array( 'Version' => 'Version' ) ) );
-				self::assertSame( $before, RegularFileStat::read( $path ) );
-			}
-		} finally {
-			TempFixtureHelper::remove_path( $path );
-		}
 	}
 
 	#[RunInSeparateProcess]

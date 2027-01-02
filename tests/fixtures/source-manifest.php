@@ -53,8 +53,8 @@ return array(
 			'bytes'  => 6757,
 		),
 		'TemporaryArchive.php'               => array(
-			'sha256' => '66a4cf28069a986112cb382ce1b14806b94886903ef8d0691a78a9eff7561a03',
-			'bytes'  => 32720,
+			'sha256' => 'b2a3480e27d8036890414c6c381f1278b814b5f7129fd5f73bbdd557efaa8ceb',
+			'bytes'  => 16102,
 		),
 		'TemporaryArchiveException.php'      => array(
 			'sha256' => 'bd6376d65b9f91121542a0411ba193cafaa2537472aa2ae14a4775be077967b5',
@@ -65,20 +65,20 @@ return array(
 			'bytes'  => 3356,
 		),
 		'WordPressHeaders.php'               => array(
-			'sha256' => '43b7c9732a815426475df5f4f461eac3630d1308bb86a3cf0b61a9465f4cbdcf',
-			'bytes'  => 3942,
+			'sha256' => '88672cde6154eaf1512a27d4a61b9d1c88522e8ba0961291590683a91dda2668',
+			'bytes'  => 2346,
 		),
 		'WordPressUpdaterLock.php'           => array(
-			'sha256' => '8014bf5f77d0b9da6e4feed57f53a9a225fd3a69d3d4d242889c6da2d168b7ae',
-			'bytes'  => 20515,
+			'sha256' => '98b9c83bc9b584bcb4e126b9d18b203b235d9981e279664b85ee64775cae5f43',
+			'bytes'  => 15416,
 		),
 		'WordPressUpdaterLockException.php'  => array(
 			'sha256' => 'd24d0b2e5c95f08685cadbdb077dd1707fe34ba280443c7d293cf756f988b1a4',
 			'bytes'  => 2324,
 		),
 		'WordPressUpgraderSupport.php'       => array(
-			'sha256' => '62cbbf49b9d827da0ccc7636b0a7153e27324bb8309434e6eb4b0b44b2583ce8',
-			'bytes'  => 13817,
+			'sha256' => '489597b9b98b5cd02abc425d193dbce687cb8d9723fab9b7d40d28362b0e488b',
+			'bytes'  => 10945,
 		),
 		'ZipArchiveInspector.php'            => array(
 			'sha256' => '16d61030b8eeed9f147c31dcb33bab5d7619c55d2268977b49be3ee46c6e5bec',

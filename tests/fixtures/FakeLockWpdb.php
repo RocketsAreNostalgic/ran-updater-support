@@ -31,9 +31,6 @@ class FakeLockWpdb {
 	public int $insert_attempts = 0;
 
 	/** @var ?Closure(self): void */
-	public ?Closure $on_insert_cb = null;
-
-	/** @var ?Closure(self): void */
 	public ?Closure $on_delete_cb = null;
 
 	/** @var array<string, array{sql: string, args: list<string>}> */
@@ -94,9 +91,6 @@ class FakeLockWpdb {
 			}
 			$this->rows[ $table ][ $name ]      = $token;
 			$this->autoloads[ $table ][ $name ] = $entry['args'][3] ?? 'off';
-			if ( null !== $this->on_insert_cb ) {
-				( $this->on_insert_cb )( $this );
-			}
 			return 1;
 		}
 		if ( str_starts_with( $entry['sql'], 'DELETE FROM' ) ) {
